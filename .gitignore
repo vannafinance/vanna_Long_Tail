@@ -1,0 +1,9 @@
+/target
+/solana_mobile/
+/.claude/
+/references/
+node_modules/
+.surfpool/
+.env
+.env.*
+!.env.example

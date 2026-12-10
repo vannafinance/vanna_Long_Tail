@@ -1,0 +1,23 @@
+skip_local_validator = true
+
+[toolchain]
+# Set here because Anchor otherwise takes the version of the solana-program crate, which only the tests use.
+solana_version = "3.1.10"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+vanna_credit_layer = "2vApxAFwQD3qJURRFMK9HAvgTeUm5EZQizRCmqybdoJs"
+vanna_oracle = "DTejwb1dbspgxadC9AWbtydYEMYTpAQGPrFLxbwGW2Rb"
+vanna_validator = "AYCQpHukxSvz4bsGWpyZwGB8fYx59g7ydQ7hjdvoLtFR"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "cargo test"
+
+[hooks]
