@@ -1,0 +1,235 @@
+/**
+ * What the fork tests share: a fork that `npm run deploy` has set up from `config/fork.json`, with ANCHOR_WALLET that
+ * deploy's admin (the feeds' keeper, and the liquidator here), prices a test can move, and margins with funds the fork
+ * hands out.
+ */
+import assert from "node:assert/strict";
+import * as anchor from "@coral-xyz/anchor";
+import { Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import { loadPools } from "../config/pools";
+import { Token, tokenByMint, TOKENS, WSOL } from "../config/solana";
+import { Ctx } from "../devnet/context";
+import { MARGIN } from "../devnet/margin";
+import { PriceKeeper } from "../keeper/keeper";
+import { chainTime, EMA_PRICE_OFFSET, forkConnection, loadKeypair, PRICE_OFFSET, programAs, pythFeedAccount } from "../lib/chain";
+import { ata, tokenBalance } from "../lib/cli";
+import { CoinGecko } from "../lib/coingecko";
+import { loadConfig, pythSpecOf } from "../lib/config";
+import { loadEnv } from "../lib/env";
+import { deepestPool } from "../lib/feeds";
+import { marginPda } from "../lib/pda";
+import { readPool } from "../lib/pools";
+import { MarginClient } from "../margin/client";
+import { getHealth } from "../margin/health";
+import { LpClient } from "../margin/lp";
+import { JupiterAdapter } from "../swap/jupiter";
+import { RaydiumAdapter } from "../swap/raydium";
+import { SwapRouter } from "../swap/router";
+import { SwapAdapter } from "../swap/types";
+import { syncPricesOnFork } from "./prices";
+import { callForkCheatcode, setAccount } from "./pyth";
+import { forkClientOptions, JUPITER_DEXES } from "./swaps";
+
+const { BN } = anchor;
+export const conn = forkConnection();
+export const admin = loadKeypair();
+export const cfg = loadConfig("fork");
+loadEnv();
+/** The API itself when `.env` has a key, as the keeper runs, and its keyless public one otherwise. */
+export const coingecko = new CoinGecko();
+export const SLIPPAGE_BPS = 100;
+/** Prices are good for 120 seconds; a test that needs them starts with at least half of that left. */
+const REFRESH_AFTER_MS = 60_000;
+const TOKEN_AMOUNT = 64;
+
+/** What a test multiplies a token's price by: at CoinGecko, in its deepest pool, and at Pyth. */
+export interface Factors {
+  coingecko?: number;
+  pool?: number;
+  pyth?: number;
+}
+const moved = new Map<string, Factors>();
+const keeper = new PriceKeeper({
+  conn,
+  signer: admin,
+  mints: TOKENS.map((token) => token.mint),
+  now: () => chainTime(conn),
+  log: () => {},
+  coingecko: {
+    tokenPrices: async (mints) => {
+      const prices = await coingecko.tokenPrices(mints);
+      for (const [mint, { coingecko: factor = 1 }] of moved) prices.set(mint, (Number(prices.get(mint)) * factor).toFixed(12));
+      return prices;
+    },
+    coinId: () => assert.fail("only the cross-check asks"),
+    simplePrices: () => assert.fail("only the cross-check asks"),
+  },
+  crossCheck: false,
+});
+let pricedAt = 0;
+
+export async function freshPrices(force = false): Promise<void> {
+  if (!force && Date.now() - pricedAt < REFRESH_AFTER_MS) return;
+  await quietly(() => syncPricesOnFork(conn, new anchor.Wallet(admin), cfg));
+  for (const [mint, { pool = 1, pyth = 1 }] of moved) {
+    const token = tokenByMint(new PublicKey(mint));
+    if (pool !== 1) await movePool(token, pool);
+    if (pyth !== 1) await movePyth(token, pyth);
+  }
+  const { missed } = await keeper.round();
+  assert.deepEqual(missed, []);
+  pricedAt = Date.now();
+}
+
+/** Sets a token's price, at CoinGecko and in its pool alike unless told otherwise. */
+export async function movePrice(token: Token, factor: number, poolFactor = factor): Promise<void> {
+  await movePrices([[token, { coingecko: factor, pool: poolFactor }]]);
+}
+
+/** Sets several prices at once, each source on its own. */
+export async function movePrices(changes: [Token, Factors][]): Promise<void> {
+  for (const [token, factors] of changes) moved.set(token.mint.toBase58(), factors);
+  await freshPrices(true);
+}
+
+/** Moves SOL alone: the other tokens keep their dollar prices, so a pool quoted in SOL asks for more or less of it. */
+export async function moveSol(factor: number): Promise<void> {
+  const inSol = TOKENS.filter((token) => {
+    const pool = deepestPool(loadPools(), token.mint);
+    return pool?.poolType === "amm_v4" && pool.quoteMint === WSOL.mint.toBase58();
+  });
+  await movePrices([[WSOL, { coingecko: factor, pool: factor, pyth: factor }], ...inSol.map((token): [Token, Factors] => [token, { pool: 1 / factor }])]);
+}
+
+export async function restorePrices(): Promise<void> {
+  moved.clear();
+  await freshPrices(true);
+}
+
+/** Moves a constant-product pool to `factor` times its price, as traders would: less of one token, more of the other. */
+export async function movePool(token: Token, factor: number): Promise<void> {
+  const pool = readPool(await conn.getAccountInfo(new PublicKey(deepestPool(loadPools(), token.mint)!.pool)))!;
+  assert.equal(pool.dex.poolType, "amm_v4");
+  for (const [side, vault] of pool.vaults.entries()) {
+    const isToken = pool.mints[side].equals(token.mint);
+    const account = (await conn.getAccountInfo(vault))!;
+    const held = account.data.readBigUInt64LE(TOKEN_AMOUNT);
+    // Rounded up: an AMM v4 pool refuses to work once the product of its reserves has shrunk.
+    const next = (held * BigInt(Math.ceil(Math.sqrt(isToken ? 1 / factor : factor) * 1e12))) / 1_000_000_000_000n + 1n;
+    const data = Buffer.from(account.data);
+    data.writeBigUInt64LE(next, TOKEN_AMOUNT);
+    // A wrapped SOL account holds its balance in lamports too.
+    const lamports = pool.mints[side].equals(WSOL.mint) ? account.lamports - Number(held - next) : account.lamports;
+    await setAccount(conn, vault, lamports, data, account.owner);
+  }
+}
+
+/** The Pyth account a token's feed is checked against. */
+export function pythAccountOf(token: Token): PublicKey | undefined {
+  const asset = Object.values(cfg.assets).find(({ mint }) => mint === token.mint.toBase58())!;
+  const { pyth } = pythSpecOf(cfg, asset.oracle);
+  return pyth ? pythFeedAccount(pyth) : undefined;
+}
+
+async function movePyth(token: Token, factor: number): Promise<void> {
+  const address = pythAccountOf(token)!;
+  const account = (await conn.getAccountInfo(address))!;
+  const data = Buffer.from(account.data);
+  for (const at of [PRICE_OFFSET, EMA_PRICE_OFFSET]) data.writeBigInt64LE(BigInt(Math.round(Number(data.readBigInt64LE(at)) * factor)), at);
+  await setAccount(conn, address, account.lamports, data, account.owner);
+}
+
+/** Runs something whose progress lines would drown the tests'. */
+export async function quietly<T>(run: () => Promise<T>): Promise<T> {
+  const [log, warn] = [console.log, console.warn];
+  console.log = console.warn = () => {};
+  try {
+    return await run();
+  } finally {
+    [console.log, console.warn] = [log, warn];
+  }
+}
+
+export async function fund(owner: PublicKey, token: Token, amount: number): Promise<void> {
+  await callForkCheatcode(conn.rpcEndpoint, "surfnet_setTokenAccount", [owner.toBase58(), token.mint.toBase58(), { amount: Math.round(amount * 10 ** token.decimals) }]);
+}
+
+export async function newWallet(): Promise<Keypair> {
+  const wallet = Keypair.generate();
+  await conn.confirmTransaction(await conn.requestAirdrop(wallet.publicKey, 10 * LAMPORTS_PER_SOL), "confirmed");
+  return wallet;
+}
+
+export const balance = (owner: PublicKey, token: Token) => tokenBalance(conn, ata(owner, token.mint)).catch(() => 0n);
+export const units = (token: Token, amount: number) => new BN(Math.round(amount * 10 ** token.decimals));
+export const ctxOf = (wallet: Keypair, args: Record<string, string>): Ctx => ({ args: { ...args, "no-refresh": "true" }, conn, wallet, anchorWallet: new anchor.Wallet(wallet), program: programAs(conn, wallet) });
+
+/** A margin and the CLI's own commands on it, so these tests send what a user would. */
+export async function openMargin(router?: SwapRouter) {
+  const wallet = await newWallet();
+  const program = programAs(conn, wallet);
+  const [margin] = marginPda(wallet.publicKey);
+  const run = (command: string, args: Record<string, string> = {}) => quietly(() => MARGIN[command](ctxOf(wallet, args)));
+  await run("create-margin");
+  const deposit = async (token: Token, amount: number) => {
+    await fund(wallet.publicKey, token, amount);
+    await run("deposit-collateral", { asset: assetOf(token), amount: String(amount) });
+  };
+  const options = forkClientOptions(conn, wallet, program, router);
+  return { wallet, program, margin, run, deposit, options, client: new MarginClient(options), lp: new LpClient(options), health: () => getHealth(program, margin) };
+}
+export const assetOf = (token: Token) => token.symbol.toLowerCase();
+
+/** Fails unless `action` does, for the reason given. Looks in the program's logs, where Anchor names its errors. */
+export async function refused(action: Promise<unknown>, reason: RegExp): Promise<void> {
+  const error: any = await action.then(
+    () => assert.fail(`expected ${reason}, and it went through`),
+    (caught) => caught,
+  );
+  const text = [error.message, ...(error.logs ?? error.transactionLogs ?? [])].join("\n");
+  assert.match(text, reason);
+}
+
+const programNames = new Map<string, string>([
+  ["JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", "Jupiter v6"],
+  ["675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8", "Raydium AMM v4"],
+  ["CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", "Raydium CLMM"],
+  ["CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", "Raydium CPMM"],
+  ["whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", "Orca Whirlpool"],
+  ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "Token Program"],
+  ["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "Associated Token Program"],
+  ["ComputeBudget111111111111111111111111111111", "Compute Budget"],
+  ["11111111111111111111111111111111", "System Program"],
+  ["2vApxAFwQD3qJURRFMK9HAvgTeUm5EZQizRCmqybdoJs", "Vanna credit layer"],
+  ["DTejwb1dbspgxadC9AWbtydYEMYTpAQGPrFLxbwGW2Rb", "Vanna oracle"],
+  ["AYCQpHukxSvz4bsGWpyZwGB8fYx59g7ydQ7hjdvoLtFR", "Vanna validator"],
+]);
+
+/** What an explorer's page shows for a transaction: the calls in it, and whose token balances moved. */
+export async function printTransaction(title: string, signature: string, owner: PublicKey): Promise<void> {
+  const tx = await conn.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+  assert.ok(tx?.meta, `transaction ${signature} not found`);
+  console.log(`\n  ── ${title}\n  Signature  ${signature}\n  Block      ${tx.slot}\n  Result     ${tx.meta.err ? JSON.stringify(tx.meta.err) : "Success"}`);
+  console.log(`  Fee        ${tx.meta.fee / LAMPORTS_PER_SOL} SOL, ${tx.meta.computeUnitsConsumed} compute units\n  Programs`);
+  for (const line of tx.meta.logMessages ?? []) {
+    const call = /^Program (\w+) invoke \[(\d+)\]$/.exec(line);
+    const instruction = /^Program log: Instruction: (\w+)$/.exec(line);
+    if (call) console.log(`  ${"  ".repeat(Number(call[2]))}${programNames.get(call[1]) ?? call[1]}`);
+    else if (instruction) console.log(`             · ${instruction[1]}`);
+  }
+  console.log("  Token balance changes");
+  const { preTokenBalances: pre, postTokenBalances: post } = tx.meta;
+  for (const after of post ?? []) {
+    const earlier = pre?.find((entry) => entry.accountIndex === after.accountIndex);
+    // Surfpool mixes up the decimals of earlier balances when the transaction opens an account. The amounts are right.
+    const change = BigInt(after.uiTokenAmount.amount) - BigInt(earlier?.uiTokenAmount.amount ?? 0);
+    const token = TOKENS.find((t) => t.mint.toBase58() === after.mint);
+    if (change === 0n || !token) continue;
+    console.log(`    ${after.owner === owner.toBase58() ? "margin account" : after.owner}  ${change > 0n ? "+" : ""}${Number(change) / 10 ** token.decimals} ${token.symbol}`);
+  }
+}
+
+export const adapters: Record<"raydium" | "jupiter", SwapAdapter> = {
+  raydium: new RaydiumAdapter(conn),
+  jupiter: new JupiterAdapter({ dexes: JUPITER_DEXES }),
+};
