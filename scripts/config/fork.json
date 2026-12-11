@@ -1,0 +1,28 @@
+{
+  "rpc": "http://127.0.0.1:8899",
+  "fork": true,
+  "accountLimit": 64,
+  "protocol": {"treasury": "admin", "maxAssetsPerMargin": 20, "maxDebtsPerMargin": 2, "maxTokensPerMargin": 5, "healthLineBps": 11000, "borrowLineBps": 14500, "maxLeverageBps": 30000},
+  "priceFeeds": {"keeper": "admin", "maxStalenessSecs": 120, "maxDevBps": 300, "emaAlphaBps": 2000},
+  "assets": {
+    "usdc": {"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "decimals": 6, "collateral": true, "acceptIssuerControls": true, "oracle": {"coingecko": {"band": ["0.98", "1.02"], "reference": {"pyth": "eaa020c61cc479712813461ce153894a96a6c00b21ed0cfc2798d1f9a9e9c94a", "maxAgeSecs": 180, "maxConfidenceBps": 200}}}},
+    "usdt": {"mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "decimals": 6, "collateral": true, "acceptIssuerControls": true, "oracle": {"coingecko": {"band": ["0.98", "1.02"], "reference": {"pyth": "2b89b9dc8fdf9f34709a5b106b472f0f39bb6ca9ce04b0fd7f2e971688e2e53b", "maxAgeSecs": 300, "maxConfidenceBps": 200}}}},
+    "wsol": {"mint": "So11111111111111111111111111111111111111112", "decimals": 9, "collateral": true, "oracle": {"coingecko": {"reference": {"pyth": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", "maxAgeSecs": 120, "maxConfidenceBps": 200}}}},
+    "bome": {"mint": "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82", "decimals": 6, "weightBps": 10000, "collateral": true, "oracle": {"coingecko": {"pool": true}}},
+    "wif": {"mint": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", "decimals": 6, "weightBps": 10000, "collateral": true, "oracle": {"coingecko": {"pool": true}}},
+    "jup": {"mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "decimals": 6, "weightBps": 10000, "collateral": true, "oracle": {"coingecko": {"reference": {"pyth": "0a0408d619e9380abad35060f9192039ed5042fa6f82301d0e48bb52be830996", "maxAgeSecs": 180, "maxConfidenceBps": 200}}}},
+    "popcat": {"mint": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", "decimals": 9, "weightBps": 10000, "collateral": true, "oracle": {"coingecko": {"pool": true}}},
+    "ray": {"mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", "decimals": 6, "weightBps": 10000, "collateral": true, "oracle": {"coingecko": {"pool": true}}},
+    "bome-sol-lp": {"mint": "83WevmL2JzaEvDmuJUFMxcFNnHqP4xonfvAzKmsPWjwu", "decimals": 6, "weightBps": 10000, "collateral": true, "deposit": false, "maxCollateralPerMargin": "730000", "oracle": {"lp": {"program": "raydium-amm-v4", "pool": "DSUvc5qf5LJHHV5e2tD184ixotSnCnwj7i4jJa4Xsrmt", "vaults": ["FBba2XsQVhkoQDMfbNLVmo7dsvssdT39BMzVc2eFfE21", "GuXKCb9ibwSeRSdSYqaCL3dcxBZ7jJcj6Y7rDwzmUBu9"], "tokens": ["bome", "wsol"]}}},
+    "ray-usdc-lp": {"mint": "FbC6K13MzHvN42bXrtGaWsvZY9fxrackRSZcBGfjPc7m", "decimals": 6, "weightBps": 10000, "collateral": true, "deposit": false, "maxCollateralPerMargin": "650", "oracle": {"lp": {"program": "raydium-amm-v4", "pool": "6UmmUiYoBjSrhakAobJw8BvkmJtDVxaeBtbt7rxWo1mg", "vaults": ["FdmKUE4UMiJYFK5ogCngHzShuVKrFXBamPWcewDr31th", "Eqrhxd7bDUCH3MepKmdVkgwazXRzY6iHhEoBpY7yAohk"], "tokens": ["ray", "usdc"]}}},
+    "wif-sol-lp": {"mint": "CQurpF3WS3yEqFEt1Bu8s5zmZqznQG3EJkcYvsyg3sLc", "decimals": 6, "weightBps": 10000, "collateral": true, "deposit": false, "maxCollateralPerMargin": "9300", "oracle": {"lp": {"program": "raydium-amm-v4", "pool": "EP2ib6dYdEeqD8MfE2ezHCxX3kP3K2eLKkirfPm5eyMx", "vaults": ["7UYZ4vX13mmGiopayLZAduo8aie77yZ3o8FMzTeAX8uJ", "7e9ExBAvDvuJP3GE6eKL5aSMi4RfXv3LkQaiNZBPmffR"], "tokens": ["wif", "wsol"]}}},
+    "popcat-sol-lp": {"mint": "mUVPGfAcfQH3RA8EucVvrisxxyRu6WomPbPZdZUnrd9", "decimals": 9, "weightBps": 10000, "collateral": true, "deposit": false, "maxCollateralPerMargin": "420", "oracle": {"lp": {"program": "raydium-amm-v4", "pool": "FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo", "vaults": ["4Vc6N76UBu26c3jJDKBAbvSD7zPLuQWStBk7QgVEoeoS", "n6CwMY77wdEftf2VF6uPvbusYoraYUci3nYBPqH1DJ5"], "tokens": ["popcat", "wsol"]}}},
+    "sol-usdc-lp": {"mint": "8HoQnePLqPj4M7PUDzfw8e3Ymdwgc7NLGnaTUapubyvu", "decimals": 9, "weightBps": 10000, "collateral": true, "deposit": false, "maxCollateralPerMargin": "52", "oracle": {"lp": {"program": "raydium-amm-v4", "pool": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2", "vaults": ["DQyrAcCrDXQ7NeoqGgDCZwBvWDcYmFCjSb9JtteuvPpz", "HLmqeL62xR1QoZ1HKKbXRrdN1p3phKpxRMb2VVopvBBz"], "tokens": ["wsol", "usdc"]}}}
+  },
+  "pools": {
+    "usdc": {"rateCurve": {"linear": "0.02", "jump": "0.43", "multiplier": "3.5"}, "reserveFactorBps": 1500, "supplyCap": "5000000", "borrowCap": "4000000", "status": "active"},
+    "usdt": {"rateCurve": {"linear": "0.02", "jump": "0.43", "multiplier": "3.5"}, "reserveFactorBps": 1500, "supplyCap": "5000000", "borrowCap": "4000000", "status": "active"},
+    "wsol": {"rateCurve": {"linear": "0.02", "jump": "0.43", "multiplier": "3.5"}, "reserveFactorBps": 1500, "supplyCap": "30000", "borrowCap": "24000", "status": "active"}
+  },
+  "integrations": ["jupiter", "titan", "raydium-amm-v4", "raydium-cpmm", "raydium-clmm"]
+}
