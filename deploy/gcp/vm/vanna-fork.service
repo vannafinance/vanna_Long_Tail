@@ -1,0 +1,19 @@
+[Unit]
+Description=Mainnet fork with Vanna deployed on it
+Requires=vanna-secrets.service
+After=network-online.target vanna-secrets.service
+Wants=network-online.target
+
+[Service]
+User=vanna
+WorkingDirectory=/var/lib/vanna
+EnvironmentFile=/etc/vanna/settings.env
+EnvironmentFile=/etc/vanna/vanna.env
+RuntimeDirectory=vanna-fork
+ExecStart=/bin/bash /opt/vanna/deploy/gcp/vm/run-fork.sh
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

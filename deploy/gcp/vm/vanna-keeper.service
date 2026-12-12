@@ -1,0 +1,20 @@
+[Unit]
+Description=Vanna price keeper: CoinGecko prices to the oracle every 30 seconds
+Requires=vanna-secrets.service
+After=network-online.target vanna-secrets.service vanna-fork.service
+Wants=network-online.target
+
+[Service]
+User=vanna
+WorkingDirectory=/opt/vanna/scripts
+EnvironmentFile=/etc/vanna/settings.env
+EnvironmentFile=/etc/vanna/vanna.env
+# On the fork, wait until Vanna is deployed on it.
+ExecStartPre=/bin/sh -c 'while [ "${NETWORK}" = fork ] && [ ! -e /run/vanna-fork/ready ]; do sleep 5; done'
+ExecStart=/opt/vanna/scripts/node_modules/.bin/tsx src/keeper/index.ts --network ${NETWORK}
+TimeoutStartSec=30min
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
