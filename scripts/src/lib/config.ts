@@ -27,6 +27,11 @@ export interface CoinGeckoSpec {
   pool?: boolean;
   /** Checks each post against this Pyth price. */
   reference?: PythSpec;
+  /**
+   * The token itself is priced by `reference`. Its posts only serve the pool checks of the tokens that trade against it:
+   * the oracle values such a pool with the price feed of the pool's other token.
+   */
+  quoteOnly?: boolean;
   /** The lowest and highest dollar price a post may have; one outside pauses the feed. */
   band?: [string, string];
   /** Each overrides the same setting in `priceFeeds`. */

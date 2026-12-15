@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `npm run keeper -- [--network fork] [--once]`: posts the CoinGecko price of every token to the oracle every 30
+ * `npm run keeper -- [--network fork] [--once]`: posts the CoinGecko price of every token with a price feed to the oracle every 30
  * seconds, and alerts a webhook when a token goes three rounds without a post or its feed is paused.
  *
  * Server-side only. From the environment or `.env`: `CG_KEY` (required unless the network is a fork), `RPC_URL`,

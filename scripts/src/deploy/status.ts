@@ -12,10 +12,11 @@ import { Ctx, fetchCore, STATUS } from "./context";
 import { MODES } from "./manage";
 import { treasuryOf } from "./protocol";
 
-/** A CoinGecko-priced asset's live price, and whether it can be used; "pyth" for one read from its Pyth feed, "pool" for an LP token. */
+/** A CoinGecko-priced asset's live price, and whether it can be used; "pyth" for one priced by its Pyth feed, "pool" for an LP token. */
 async function priceState(ctx: Ctx, spec: AssetSpec, now: number): Promise<string> {
   if (spec.oracle.lp) return "pool";
-  if (!resolveOracle(ctx.cfg, spec.oracle).coingecko) return "pyth";
+  const { coingecko } = resolveOracle(ctx.cfg, spec.oracle);
+  if (!coingecko || coingecko.quoteOnly) return "pyth";
   const feed = await fetchPriceFeed(ctx.oracle, new PublicKey(spec.mint));
   return feed ? `$${feed.price} ${feedState(feed, now)}` : "no feed";
 }

@@ -1,12 +1,12 @@
 # Vanna on Solana: margin for tokenized stocks and long-tail tokens
 
-Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into tokenized gold and stocks (GLDx, SPYx, QQQx, CRCLx) and JUP, or provide liquidity with it on Raydium, without the tokens leaving the account. Every token is valued with CoinGecko prices.
+Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into tokenized gold and stocks (GLDx, SPYx, QQQx, CRCLx) and JUP, or provide liquidity with it on Raydium, without the tokens leaving the account. The gold, the stocks and JUP are valued with CoinGecko prices, and SOL, USDC and USDT with Pyth's.
 
 Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinGecko API hackathon on Solana, in the Trading & Financial Markets track. Powered by [CoinGecko API](https://www.coingecko.com/en/api/).
 
 - [Built during the hackathon](#built-during-the-hackathon): what is new since 1 December
 - [Margin](#margin): what you can hold and borrow, and the limits on an account
-- [Prices](#prices): the CoinGecko keeper and the checks on each price
+- [Prices](#prices): which source prices each token, the CoinGecko keeper and the checks on each price
 - [Swaps](#swaps): venues, routing, slippage
 - [Leveraged LP](#leveraged-lp): pools, how LP tokens are priced, opening and closing
 - [Concentrated liquidity](#concentrated-liquidity): price ranges in the xStocks' pools, held by their NFTs
@@ -24,12 +24,12 @@ New since 1 December:
 
 | Feature | Where |
 |---|---|
-| **A CoinGecko price oracle on Solana.** One price feed per token. Each post is checked on-chain against a second source, and a disagreement pauses new risk | [coingecko.rs](programs/vanna_oracle/src/coingecko.rs) |
+| **A CoinGecko price oracle on Solana**, for tokens that have no good oracle feed of their own. Each post is checked on-chain against a second source, and a disagreement pauses new risk | [coingecko.rs](programs/vanna_oracle/src/coingecko.rs) |
 | **The price keeper**, which reads CoinGecko every 30 seconds and raises alerts | [scripts/src/keeper](scripts/src/keeper) |
 | **Margin for tokenized stocks and long-tail tokens.** GLDx, SPYx, QQQx, CRCLx and JUP as collateral, with a 3x limit and a health factor floor of 1.45 | [valuation.rs](programs/vanna_credit_layer/src/valuation.rs), [fork.json](scripts/config/fork.json) |
 | **Swaps on Raydium**, and a router that compares Jupiter, Titan and Raydium | [scripts/src/swap](scripts/src/swap) |
-| **Leveraged LP.** Raydium LP tokens as collateral, priced on-chain from CoinGecko prices, with calls to preview, open and close a position | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [lp.ts](scripts/src/margin/lp.ts) |
-| **Concentrated liquidity as collateral.** A margin holds Raydium CLMM positions in the xStocks' pools by their NFTs, each valued on-chain from CoinGecko prices | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [clmm.ts](scripts/src/margin/clmm.ts) |
+| **Leveraged LP.** Raydium LP tokens as collateral, priced on-chain from their two tokens' prices, with calls to preview, open and close a position | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [lp.ts](scripts/src/margin/lp.ts) |
+| **Concentrated liquidity as collateral.** A margin holds Raydium CLMM positions in the xStocks' pools by their NFTs, each valued on-chain from CoinGecko's price of the xStock | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [clmm.ts](scripts/src/margin/clmm.ts) |
 | **Pool discovery** with CoinGecko's pool data, checked on-chain | [find-top-pools.ts](scripts/src/tools/find-top-pools.ts) |
 
 The project runs on a local fork of mainnet ([how to run it](#run-it-on-a-local-fork)). It is not deployed to mainnet, and the new code has not been audited.
@@ -95,23 +95,28 @@ All three are admin settings in the protocol's config account, set from [scripts
 
 ## Prices
 
-**The keeper** ([scripts/src/keeper](scripts/src/keeper)) makes one CoinGecko call for all eight tokens every 30 seconds and posts each price on-chain. Only the keeper's key may post. When CoinGecko has no on-chain price for a token, which happens now and then even for USDC, it posts the market price instead, and the on-chain checks apply as always. It retries with backoff, and alerts a webhook when a token goes three rounds without a post, when a feed pauses, and when CoinGecko's on-chain and market prices differ by more than 3%.
+| Tokens | Priced by |
+|---|---|
+| GLDx, SPYx, QQQx, CRCLx, JUP | CoinGecko, posted on-chain by Vanna's keeper |
+| SOL, USDC, USDT | Pyth, read on-chain directly. A price older than 120 seconds for SOL, 180 for USDC or 300 for USDT is stale |
 
-**The feed** is one account per token in the oracle program. It stores the price, a moving average, the time, and whether it is paused. A price older than 120 seconds is stale.
+**The keeper** ([scripts/src/keeper](scripts/src/keeper)) makes one CoinGecko call every 30 seconds and posts the five prices on-chain. It also posts USDC's, which values the USDC side of the xStocks' pools in the check below and nothing else. Only the keeper's key may post. When CoinGecko has no on-chain price for a token, which happens now and then even for USDC, it posts the market price instead, and the on-chain checks apply as always. It retries with backoff, and alerts a webhook when a token goes three rounds without a post, when a feed pauses, and when CoinGecko's on-chain and market prices differ by more than 3%.
+
+**The feed** is one account per posted token in the oracle program. It stores the price, a moving average, the time, and whether it is paused. A price older than 120 seconds is stale.
 
 **The keeper is not trusted alone.** Each post is checked against a second source on-chain, and the feed pauses when they disagree. It recovers with the next post that passes.
 
 | Tokens | Checked against |
 |---|---|
 | GLDx, SPYx, QQQx, CRCLx | The price in the token's deepest Raydium pool, a CLMM pool against USDC |
-| SOL, USDC, USDT, JUP | Pyth, which updates these four about once a minute. JUP's deepest Raydium pool holds about $37,000, so a small trade could push it away from a good price |
-| USDC, USDT | Also a band of $0.98 to $1.02. Outside it the token has lost its peg, and the feed pauses |
+| JUP | Pyth. JUP's deepest Raydium pool holds about $37,000, so a small trade could push it away from a good price |
+| USDC | Pyth, and a band of $0.98 to $1.02 |
 
 The xStocks have no Pyth feed that is kept up to date on-chain, so they use a pool. The pool is quoted in USDC, so the check also needs a price for USDC. It uses the keeper's price if Pyth agrees with it, and Pyth's if not, so two wrong posts cannot confirm each other. If the second source cannot be read at all, the feed pauses, and a liquidation goes by the CoinGecko price alone.
 
-A stablecoin off its peg is not held at the edge of its band. If USDT falls to $0.85 on both CoinGecko and Pyth, nobody can borrow against it, and a liquidation counts it at $0.85.
+A stablecoin counts at its Pyth price and is never assumed to be worth $1. If USDT falls to $0.85, every account that holds or owes it is valued at $0.85.
 
-LP tokens and concentrated-liquidity positions have no CoinGecko price. The oracle works theirs out on-chain from the prices of the pool's two tokens ([LP tokens](#how-an-lp-token-is-priced), [positions](#how-a-position-is-priced)).
+LP tokens and concentrated-liquidity positions have no price of their own. The oracle works theirs out on-chain from the prices of the pool's two tokens ([LP tokens](#how-an-lp-token-is-priced), [positions](#how-a-position-is-priced)).
 
 ## Swaps
 
@@ -197,7 +202,7 @@ The pool must be a Raydium AMM v4 or CPMM pool, and both of its tokens must be r
 LP price = 2 × √(reserve A × price A × reserve B × price B) ÷ LP supply
 ```
 
-A swap moves the two reserves in opposite directions and leaves their product almost unchanged. So pushing the pool's price does not change the LP price. The token prices are the CoinGecko feeds, never the pool's own rate, and the LP price is stale or paused when either of them is.
+A swap moves the two reserves in opposite directions and leaves their product almost unchanged. So pushing the pool's price does not change the LP price. The token prices are the ones from [Prices](#prices), never the pool's own rate, and the LP price is stale or paused when either of them is.
 
 The supply is the one the pool itself counts, not the LP mint's. LP tokens that were burned are missing from the mint's supply, so that number would value each remaining one too high.
 
@@ -257,7 +262,7 @@ s     = √(price A ÷ price B), kept between the two ends of the range
 value = L × (1/s − 1/s_upper) × price A + L × (s − s_lower) × price B
 ```
 
-`L` is the position's liquidity. The prices are the CoinGecko feeds, and the pool's own price is never read. Pushing the pool changes which of the two tokens a position holds, not what it counts for. On a fork, a $30,000 swap that moved the GLDx/USDC pool by 1.9% left the value of a position there unchanged. The result is also the least the position can be worth at these two prices, whatever the pool's price is. Fees count once they are collected.
+`L` is the position's liquidity. The prices are CoinGecko's for the xStock and Pyth's for SOL or USDC, and the pool's own price is never read. Pushing the pool changes which of the two tokens a position holds, not what it counts for. On a fork, a $30,000 swap that moved the GLDx/USDC pool by 1.9% left the value of a position there unchanged. The result is also the least the position can be worth at these two prices, whatever the pool's price is. Fees count once they are collected.
 
 ### Risks of a price range
 
@@ -277,12 +282,12 @@ No liquidation bot is included. Someone has to run one before launch.
 
 | Use | Endpoint | When |
 |---|---|---|
-| Prices of all eight assets | `/onchain/simple/networks/solana/token_price/{mints}` | Every 30 seconds, one call for all |
+| Prices of GLDx, SPYx, QQQx, CRCLx, JUP and USDC | `/onchain/simple/networks/solana/token_price/{mints}` | Every 30 seconds, one call for all |
 | Cross-check with the market price | `/simple/price`, with ids from `/coins/solana/contract/{mint}` | Every 30 seconds. The ids are looked up once |
 | A token with no on-chain price at the moment | `/simple/token_price/solana` | When the first call leaves a token out |
 | Pool discovery | `/onchain/networks/solana/tokens/{mint}/pools` | When `npm run find-pools` runs |
 
-These prices decide how much an account may borrow, what its LP tokens and positions are worth, and when it can be liquidated. Both of those use them for each of a pool's two tokens. The client is [scripts/src/lib/coingecko.ts](scripts/src/lib/coingecko.ts).
+The prices of the xStocks and JUP decide how much an account may borrow against them, what a liquidity position in an xStock pool is worth, and when the account can be liquidated. USDC's only serves the check on the xStocks. The client is [scripts/src/lib/coingecko.ts](scripts/src/lib/coingecko.ts).
 
 The API key stays on the server, in a git-ignored `.env`. It is not in any client code. Without a key, the tools on a local fork fall back to GeckoTerminal's public API, which serves the same on-chain data at a much lower rate limit. The keeper refuses to run on any other network without one.
 
@@ -369,7 +374,7 @@ The eleven stories are in [e2e.live.ts](scripts/src/fork/e2e.live.ts). Each open
 
 | # | Story | Swaps on |
 |---|---|---|
-| 1 | Every token's on-chain price matches CoinGecko, Pyth where it has a feed, and what Jupiter trades it for | |
+| 1 | Every token's on-chain price agrees with CoinGecko, Pyth where it has a feed, and what Jupiter trades it for | |
 | 2 | Every LP token is worth the two tokens its pool pays for it | |
 | 3 | A wrong price, or two wrong prices that agree with each other, back no loan | |
 | 4 | Each token borrows SOL as far as its weight and the 3x limit allow, and no further | |

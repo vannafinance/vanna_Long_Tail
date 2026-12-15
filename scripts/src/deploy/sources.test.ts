@@ -3,9 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { PublicKey } from "@solana/web3.js";
-import { REPO_DIR } from "../lib/chain";
-import { loadConfig, lpAssetsOf, NetworkConfig } from "../lib/config";
-import { priceFeedPda } from "../lib/pda";
+import { pythFeedAccount, REPO_DIR } from "../lib/chain";
+import { loadConfig, lpAssetsOf, NetworkConfig, pythSpecOf } from "../lib/config";
 import { readPool } from "../lib/pools";
 import { checkLimits, checkLpTokens, worstLiquidationAccounts } from "./checks";
 import { feedConfigOf } from "./feeds";
@@ -37,11 +36,24 @@ test("every CoinGecko price of the config is checked against its pool or a Pyth 
     assert.deepEqual(accounts, byPyth ? [config.reference.pythPrice] : []);
     return [[name, byPool ? "pool" : "pyth"]];
   });
-  assert.deepEqual(Object.fromEntries(checked), { usdc: "pyth", usdt: "pyth", wsol: "pyth", gldx: "pool", spyx: "pool", qqqx: "pool", crclx: "pool", jup: "pyth" });
+  assert.deepEqual(Object.fromEntries(checked), { usdc: "pyth", gldx: "pool", spyx: "pool", qqqx: "pool", crclx: "pool", jup: "pyth" });
 
   const both = withAsset("jup", (asset) => (asset.oracle.coingecko!.pool = true));
   const neither = withAsset("jup", (asset) => (asset.oracle.coingecko!.reference = undefined));
   for (const wrong of [both, neither]) assert.throws(() => feedConfigOf({ cfg: wrong, admin }, "jup", wrong.assets.jup), /jup: a CoinGecko price is checked against one second source/);
+});
+
+test("SOL, USDC and USDT are priced by Pyth, the rest by CoinGecko, and a pool's other token keeps a feed to check it with", () => {
+  const kinds = Object.entries(cfg.assets).flatMap(([name, spec]) => (spec.oracle.lp ? [] : [[name, Object.keys(oracleOf(cfg, spec).kind)[0]]]));
+  assert.deepEqual(Object.fromEntries(kinds), { usdc: "pyth", usdt: "pyth", wsol: "pyth", gldx: "coinGecko", spyx: "coinGecko", qqqx: "coinGecko", crclx: "coinGecko", jup: "coinGecko" });
+  for (const name of ["usdc", "usdt", "wsol"]) {
+    const { config, accounts } = oracleOf(cfg, cfg.assets[name]);
+    const { pyth, maxAgeSecs, maxConfidenceBps } = pythSpecOf(cfg, cfg.assets[name].oracle);
+    assert.deepEqual(accounts, [pythFeedAccount(pyth!)]);
+    assert.deepEqual([config.pythPrice, config.maxAgeSecs, config.maxConfidenceBps], [accounts[0], maxAgeSecs, maxConfidenceBps]);
+  }
+  const unfed = withAsset("usdc", (asset) => (asset.oracle = asset.oracle.coingecko!.reference!));
+  assert.throws(() => feedConfigOf({ cfg: unfed, admin: PublicKey.unique() }, "spyx", unfed.assets.spyx), /spyx: its pool trades against usdc, which has no CoinGecko price feed/);
 });
 
 test("every LP token of the config is the one its mainnet pool mints, with that pool's vaults and tokens", () => {
@@ -60,7 +72,7 @@ test("an LP token is priced from its pool, the pool's vaults and its two tokens'
   const { kind, config, accounts } = oracleOf(cfg, cfg.assets["sol-usdc-lp"]);
   assert.deepEqual(kind, { lp: {} });
   assert.deepEqual([config.receiptAccount.toBase58(), config.receiptProgram.toBase58()], [lp!.pool, fixture(lp!.pool).owner.toBase58()]);
-  const feeds = ["wsol", "usdc"].map((token) => priceFeedPda(new PublicKey(cfg.assets[token].mint)).toBase58());
+  const feeds = ["wsol", "usdc"].map((token) => pythFeedAccount(pythSpecOf(cfg, cfg.assets[token].oracle).pyth!).toBase58());
   assert.deepEqual(accounts.map(String), [lp!.pool, ...lp!.vaults, ...feeds]);
 });
 

@@ -3,7 +3,7 @@
 One Compute Engine VM runs two services:
 
 - **vanna-fork**: a mainnet fork (surfpool) with Vanna deployed on it. RPC on port 8899, WebSocket on 8900.
-- **vanna-keeper**: posts the CoinGecko price of every token to the oracle every 30 seconds.
+- **vanna-keeper**: posts CoinGecko prices to the oracle every 30 seconds: the xStocks', JUP's and USDC's. On the fork it also copies Pyth's.
 
 The fork holds its state in memory. Every restart is a fresh fork that deploys Vanna again, at the same addresses,
 in a few minutes. Accounts and positions made on the old fork are gone.

@@ -90,5 +90,6 @@ export function oracleOf(cfg: NetworkConfig, spec: AssetSpec): Source {
   if (spec.oracle.receipt) return kaminoSource(cfg, spec);
   if (spec.oracle.lp) return lpSource(cfg, spec.oracle.lp);
   const oracle = resolveOracle(cfg, spec.oracle);
-  return oracle.coingecko ? coinGeckoSource(spec) : pythSource(oracle);
+  if (oracle.coingecko && !oracle.coingecko.quoteOnly) return coinGeckoSource(spec);
+  return pythSource(oracle.coingecko?.reference ?? oracle);
 }

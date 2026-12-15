@@ -16,7 +16,7 @@ import { PriceKeeper } from "../keeper/keeper";
 import { chainTime, EMA_PRICE_OFFSET, forkConnection, loadKeypair, PRICE_OFFSET, programAs, pythFeedAccount } from "../lib/chain";
 import { ata, tokenBalance } from "../lib/cli";
 import { CoinGecko } from "../lib/coingecko";
-import { loadConfig, pythSpecOf } from "../lib/config";
+import { loadConfig, pythSpecOf, resolveOracle } from "../lib/config";
 import { loadEnv } from "../lib/env";
 import { deepestPool, fetchPrices } from "../lib/feeds";
 import { marginPda } from "../lib/pda";
@@ -54,16 +54,19 @@ export interface Factors {
   pyth?: number;
 }
 const moved = new Map<string, Factors>();
+export const assetOf = (token: Token) => token.symbol.toLowerCase();
+/** The tokens the keeper posts a CoinGecko price for. */
+export const POSTED = TOKENS.filter((token) => resolveOracle(cfg, cfg.assets[assetOf(token)].oracle).coingecko);
 const keeper = new PriceKeeper({
   conn,
   signer: admin,
-  mints: TOKENS.map((token) => token.mint),
+  mints: POSTED.map((token) => token.mint),
   now: () => chainTime(conn),
   log: () => {},
   coingecko: {
     tokenPrices: async (mints) => {
       const prices = await fetchPrices(coingecko, conn, mints, await chainTime(conn));
-      for (const [mint, { coingecko: factor = 1 }] of moved) prices.set(mint, (Number(prices.get(mint)) * factor).toFixed(12));
+      for (const [mint, { coingecko: factor = 1 }] of moved) if (prices.has(mint)) prices.set(mint, (Number(prices.get(mint)) * factor).toFixed(12));
       return prices;
     },
     marketPrices: () => assert.fail("every token has a price"),
@@ -100,7 +103,7 @@ export async function movePrices(changes: [Token, Factors][]): Promise<void> {
 
 /** Moves SOL alone, against USDC. The pools the other tokens have against SOL stay as they are. */
 export async function moveSol(factor: number): Promise<void> {
-  await movePrices([[WSOL, { coingecko: factor, pool: factor, pyth: factor }]]);
+  await movePrices([[WSOL, { pool: factor, pyth: factor }]]);
 }
 
 export async function restorePrices(): Promise<void> {
@@ -157,7 +160,7 @@ async function moveConstantProduct(pool: PoolVaults, token: Token, factor: numbe
   }
 }
 
-/** The Pyth account a token's feed is checked against. */
+/** The Pyth account that prices a token, or checks its CoinGecko posts. */
 export function pythAccountOf(token: Token): PublicKey | undefined {
   const asset = Object.values(cfg.assets).find(({ mint }) => mint === token.mint.toBase58())!;
   const { pyth } = pythSpecOf(cfg, asset.oracle);
@@ -222,7 +225,6 @@ export async function openMargin(router?: SwapRouter) {
   const options = forkClientOptions(conn, wallet, program, router);
   return { wallet, program, margin, run, deposit, options, client: new MarginClient(options), lp: new LpClient(options), clmm: new ClmmClient(options), health: () => getHealth(program, margin) };
 }
-export const assetOf = (token: Token) => token.symbol.toLowerCase();
 
 /** Fails unless `action` does, for the reason given. Looks in the program's logs, where Anchor names its errors. */
 export async function refused(action: Promise<unknown>, reason: RegExp): Promise<void> {

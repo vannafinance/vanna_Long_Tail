@@ -18,7 +18,7 @@ import { sendV0 } from "../lib/send";
 import { executeIx } from "../margin/instructions";
 import { SwapRouter } from "../swap/router";
 import { Quote, SwapAdapter, Venue } from "../swap/types";
-import { adapters, admin, balance, conn, ctxOf, freshPrices, fund, movePrice, newWallet, openMargin, printTransaction, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
+import { adapters, admin, balance, conn, ctxOf, freshPrices, fund, movePrice, newWallet, openMargin, POSTED, printTransaction, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
 import { syncPoolsOnFork, syncSwapOnFork } from "./pools";
 import { forkRouter } from "./swaps";
 
@@ -222,12 +222,12 @@ test("2.35x into CRCLx, then the price falls: new risk stops, repaying still wor
 });
 const liquidate = (owner: PublicKey) => quietly(() => MARGIN.liquidate(ctxOf(admin, { "margin-owner": owner.toBase58() })));
 
-test("prices: the keeper posts every one, and a manipulated pool pauses its feed", async () => {
+test("prices: the keeper posts every CoinGecko one, and a manipulated pool pauses its feed", async () => {
   const oracle = agentAs(conn, admin, "vanna_oracle");
   try {
     await freshPrices(true);
     const now = await chainTime(conn);
-    for (const token of TOKENS) {
+    for (const token of POSTED) {
       const feed = await fetchPriceFeed(oracle, token.mint);
       console.log(`  ${token.symbol}: $${feed!.price}, ${feedState(feed!, now)}`);
       assert.equal(feedState(feed!, now), "live");

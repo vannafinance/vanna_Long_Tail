@@ -2,7 +2,7 @@
 //! reads the price there and posts it here about every 30 seconds, to one `PriceFeed` per mint.
 //!
 //! The keeper is one key, so it is not trusted alone. Every post is checked against a second source: the token's DEX pool
-//! (long-tail tokens) or Pyth (SOL, USDC, USDT, JUP), and a stablecoin also against a band. A post that fails is stored,
+//! (long-tail tokens) or Pyth (USDC, JUP), and a stablecoin also against a band. A post that fails is stored,
 //! but the feed pauses until a post passes:
 //!
 //! - no borrow, withdrawal or swap goes ahead at that price;

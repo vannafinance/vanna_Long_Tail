@@ -27,8 +27,10 @@ export function feedConfigOf({ cfg, admin }: Pick<Ctx, "cfg" | "admin">, symbol:
   if (!coingecko.pool === !coingecko.reference) throw new Error(`${symbol}: a CoinGecko price is checked against one second source: "pool": true or a Pyth "reference"`);
   const pool = coingecko.pool ? deepestPool(loadPools(), new PublicKey(spec.mint)) : undefined;
   if (coingecko.pool && !pool) throw new Error(`${symbol}: pools.json has no pool the oracle can check it against; run \`npm run find-pools\``);
+  const quote = pool && Object.entries(cfg.assets).find(([, { mint }]) => mint === pool.quoteMint);
+  if (pool && !(quote && resolveOracle(cfg, quote[1].oracle).coingecko)) throw new Error(`${symbol}: its pool trades against ${quote?.[0] ?? pool.quoteMint}, which has no CoinGecko price feed to value the pool with`);
   const [low, high] = (coingecko.band ?? ["0", "0"]).map((price) => toBaseUnits(price, PRICE_DECIMALS));
-  const reference = coingecko.reference ? pythSource(coingecko.reference) :{ config: emptyOracleConfig(), accounts: [] };
+  const reference = coingecko.reference ? pythSource(coingecko.reference) : { config: emptyOracleConfig(), accounts: [] };
   const config = {
     authority: keeperOf(cfg, admin),
     maxStalenessS: coingecko.maxStalenessSecs ?? cfg.priceFeeds.maxStalenessSecs,

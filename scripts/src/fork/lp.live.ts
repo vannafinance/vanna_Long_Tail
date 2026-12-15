@@ -10,17 +10,17 @@ import { ComputeBudgetProgram, Keypair, PublicKey } from "@solana/web3.js";
 import { loadPools } from "../config/pools";
 import { runStartupChecks, Token, tokenByMint, USDC, WSOL } from "../config/solana";
 import { LENDING } from "../devnet/lending";
-import { agentAs, chainTime, programAs } from "../lib/chain";
+import { chainTime, programAs, PUBLISH_TIME_OFFSET } from "../lib/chain";
 import { ata, tokenBalance } from "../lib/cli";
 import { lpAssetsOf } from "../lib/config";
-import { fetchPriceFeed, fetchPrices } from "../lib/feeds";
+import { fetchPrices } from "../lib/feeds";
 import { readPool } from "../lib/pools";
 import { sendV0 } from "../lib/send";
 import { LiquidityIxs, Pair, RaydiumLp } from "../lp/raydium";
 import { fetchPositions } from "../margin/health";
 import { executeIx } from "../margin/instructions";
 import { closeOut } from "../margin/liquidate";
-import { adapters, admin, balance, cfg, coingecko, conn, ctxOf, freshPrices, fund, moveSol, newWallet, openMargin, printTransaction, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
+import { adapters, admin, balance, cfg, coingecko, conn, ctxOf, freshPrices, fund, moveSol, newWallet, openMargin, printTransaction, pythAccountOf, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
 import { syncPoolsOnFork } from "./pools";
 import { forkRouter } from "./swaps";
 
@@ -257,8 +257,8 @@ test("a price crash: taking liquidity out and repaying works under 1.45, and a l
 test("a stale price stops a margin's calls while it owes something, and not a repayment", async () => {
   await freshPrices(true);
   const { margin, lp, run, deposit } = await leveraged(poolOf("sol-usdc-lp"), 2);
-  const { updatedAt, config } = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), WSOL.mint))!;
-  while ((await chainTime(conn)) <= updatedAt + config.maxStalenessS) await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const publishedAt = Number((await conn.getAccountInfo(pythAccountOf(WSOL)!))!.data.readBigInt64LE(PUBLISH_TIME_OFFSET));
+  while ((await chainTime(conn)) <= publishedAt + cfg.assets.wsol.oracle.maxAgeSecs!) await new Promise((resolve) => setTimeout(resolve, 2_000));
   const target = { marginAccount: margin, pool: poolOf("sol-usdc-lp"), slippageBps: SLIPPAGE_BPS };
   await refused(lp.remove({ ...target, bps: 5_000 }), /PriceStale/);
   await refused(lp.add({ ...target, amountA: units(WSOL, 0.001) }), /PriceStale/);

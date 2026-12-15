@@ -8,6 +8,7 @@ import { before, test } from "node:test";
 import { BN } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { CRCLX, GLDX, JUP, QQQX, runStartupChecks, SPYX, Token, tokenByMint, TOKENS, USDC, WSOL, X_STOCKS } from "../config/solana";
+import { oracleOf } from "../deploy/sources";
 import { LENDING } from "../devnet/lending";
 import { agentAs, chainTime, EXPONENT_OFFSET, PRICE_OFFSET, programAs } from "../lib/chain";
 import { ata, tokenBalance } from "../lib/cli";
@@ -19,7 +20,7 @@ import { MarginClient } from "../margin/client";
 import { Balances, fetchBalances, priceBalances } from "../margin/health";
 import { closeOut } from "../margin/liquidate";
 import { JupiterAdapter } from "../swap/jupiter";
-import { adapters, admin, assetOf, balance, cfg, coingecko, conn, ctxOf, freshPrices, fund, movePrice, movePrices, moveSol, newWallet, openMargin, printTransaction, pythAccountOf, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
+import { adapters, admin, assetOf, balance, cfg, coingecko, conn, ctxOf, freshPrices, fund, movePrice, movePrices, moveSol, newWallet, openMargin, POSTED, printTransaction, pythAccountOf, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
 import { syncPoolsOnFork } from "./pools";
 import { forkClientOptions, forkRouter } from "./swaps";
 
@@ -116,18 +117,20 @@ async function withdrawAll({ wallet, margin, run, health }: Margin): Promise<num
 
 // Prices
 
-test("1. prices: every token's on-chain price is CoinGecko's, Pyth's and what Jupiter trades it for", async () => {
+test("1. prices: every token's on-chain price agrees with CoinGecko, Pyth and what Jupiter trades it for", async () => {
   await freshPrices(true);
   const jupiter = new JupiterAdapter();
   const listed = await coingecko.tokenPrices(TOKENS.map(({ mint }) => mint));
   const usdc = await priceOf(USDC);
   for (const token of TOKENS) {
     const onChain = await priceOf(token);
-    const checks: [string, number, number][] = [["CoinGecko", Number(listed.get(token.mint.toBase58())), 0.01]];
+    // The source that prices it, to the rounding and the seconds between two reads; any other, as far as two markets may differ.
+    const byPyth = "pyth" in oracleOf(cfg, cfg.assets[assetOf(token)]).kind;
+    const checks: [string, number, number][] = [["CoinGecko", Number(listed.get(token.mint.toBase58())), byPyth ? 0.03 : 0.01]];
     const pyth = pythAccountOf(token);
     if (pyth) {
       const { data } = (await conn.getAccountInfo(pyth))!;
-      checks.push(["Pyth", Number(data.readBigInt64LE(PRICE_OFFSET)) * 10 ** data.readInt32LE(EXPONENT_OFFSET), 0.03]);
+      checks.push(["Pyth", Number(data.readBigInt64LE(PRICE_OFFSET)) * 10 ** data.readInt32LE(EXPONENT_OFFSET), byPyth ? 0.0001 : 0.03]);
     }
     if (token !== USDC) {
       // $100 there and back on mainnet: halfway between the two rates, the fees cancel out.
@@ -137,7 +140,7 @@ test("1. prices: every token's on-chain price is CoinGecko's, Pyth's and what Ju
       checks.push(["Jupiter", (usdc * Math.sqrt(100 * (Number(back) / 1e6))) / (Number(bought) / 10 ** token.decimals), 0.03]);
     }
     console.log(`  ${token.symbol.padEnd(6)} $${onChain.toPrecision(6).padEnd(12)} ${checks.map(([source, price]) => `${source} $${price.toPrecision(6)} (${percent(price / onChain - 1)})`).join("  ")}`);
-    assert.equal(await state(token), "live");
+    if (POSTED.includes(token)) assert.equal(await state(token), "live");
     for (const [source, price, limit] of checks) assert.ok(apart(price, onChain) < limit, `${token.symbol}: ${onChain} on chain, ${price} at ${source}`);
   }
 });
@@ -174,6 +177,8 @@ test("3. prices: one wrong price, or two that agree with each other, back no loa
     // SPYx's pool is quoted in USDC, so a keeper with a stolen key would post both at double.
     await movePrices([[USDC, { coingecko: 2 }]]);
     assert.deepEqual([await state(USDC), await state(SPYX)], ["paused (outsideBand)", "paused (poolDeviation)"]);
+    // USDC itself is priced by Pyth, which the keeper cannot touch.
+    assert.ok(apart(await priceOf(USDC), 1) < 0.02);
     await refused(borrowUsd(opened, USDC, 10), /PricePaused/);
 
     await restorePrices();
@@ -302,7 +307,7 @@ test("9. short: CRCLx borrows SOL and sells it on Raydium, and a 10% fall of SOL
     const open = await health();
 
     await moveSol(0.9);
-    for (const token of TOKENS) assert.equal(await state(token), "live", token.symbol);
+    for (const token of POSTED) assert.equal(await state(token), "live", token.symbol);
     const down = await health();
     await repayAll(opened, WSOL, USDC, "raydium");
     const profit = (await oracleUsd(USDC.mint, await balance(margin, USDC))) + (await oracleUsd(WSOL.mint, (await balance(margin, WSOL)) || 1n));
