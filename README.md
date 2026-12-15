@@ -4,6 +4,9 @@ Vanna is a credit layer on Solana. A margin account holds your collateral and bo
 
 Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinGecko API hackathon on Solana, in the Trading & Financial Markets track. Powered by [CoinGecko API](https://www.coingecko.com/en/api/).
 
+**Live app:** https://test.longtail.vanna.finance (Solana mainnet fork, test funds, no access code) · **Demo video:** https://youtu.be/m45PQwhgPHQ
+
+- [Screenshots](#screenshots)
 - [Built during the hackathon](#built-during-the-hackathon): what is new since 1 December
 - [Margin](#margin): what you can hold and borrow, and the limits on an account
 - [Prices](#prices): which source prices each token, the CoinGecko keeper and the checks on each price
@@ -15,6 +18,14 @@ Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinG
 - [How Solana is used](#how-solana-is-used)
 - [Run it on a local fork](#run-it-on-a-local-fork)
 - [Tests](#tests)
+
+## Screenshots
+
+| Margin: deposit, borrow, and the price source of each token | Prices: CoinGecko, checked against Raydium |
+|---|---|
+| ![Margin page with the oracle list](docs/screenshots/margin.png) | ![Prices page](docs/screenshots/prices.png) |
+| **Farm: Raydium pools that count as collateral** | **Risk Desk: simulate a loan on CoinGecko data** |
+| ![Farm page](docs/screenshots/farm.png) | ![Risk Desk](docs/screenshots/risk-desk.png) |
 
 ## Built during the hackathon
 
