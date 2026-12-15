@@ -13,8 +13,9 @@ import { marginPda } from "../lib/pda";
 import { readPool } from "../lib/pools";
 import { ASSET_DECIMALS, ASSET_MINTS, assetKeyFromString } from "../lib/tokens";
 import { Health } from "../margin/health";
-import { LpClient, OpenLeveragedParams, Sent } from "../margin/lp";
+import { LpClient, OpenLeveragedParams } from "../margin/lp";
 import { LeveragedLpPreview } from "../margin/preview";
+import { Sent } from "../margin/steps";
 import { Command, Ctx, refreshOracles } from "./context";
 
 function poolArg(args: Record<string, string>): PublicKey {
@@ -25,7 +26,7 @@ function poolArg(args: Record<string, string>): PublicKey {
   return new PublicKey(found.lp.pool);
 }
 
-const slippageArg = (args: Record<string, string>) => (args["slippage-bps"] ? { slippageBps: Number(args["slippage-bps"]) } : {});
+export const slippageArg = (args: Record<string, string>) => (args["slippage-bps"] ? { slippageBps: Number(args["slippage-bps"]) } : {});
 
 /** A client for the wallet's own margin, with the fork's pools and prices fresh. */
 async function open(ctx: Ctx) {
@@ -35,7 +36,7 @@ async function open(ctx: Ctx) {
   return { client: new LpClient(forkClientOptions(ctx.conn, ctx.wallet, ctx.program)), marginAccount, pool: poolArg(ctx.args), ...slippageArg(ctx.args) };
 }
 
-function printSent(command: string, { transactions }: Sent): void {
+export function printSent(command: string, { transactions }: Sent): void {
   for (const { steps, signature } of transactions) log(command, `${steps.join(", ")} tx=${signature}`);
 }
 

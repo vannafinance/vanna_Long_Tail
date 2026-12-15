@@ -78,6 +78,36 @@ impl Price {
         sqrt.checked_mul(sqrt)
     }
 
+    /// The square root of this price with 64 fraction bits, rounded down: the form a pool keeps its price in.
+    pub fn to_sqrt_x64(self) -> Result<u128> {
+        // An even exponent, and as many digits under the root as fit.
+        let shift = 18 + (self.exponent % 2).unsigned_abs();
+        let root = (u128::from(self.value) * POW10[shift as usize]).isqrt();
+        let power = POW10.get(((self.exponent - shift as i32) / 2).unsigned_abs() as usize);
+        let power = *power.ok_or(OracleError::MathOverflow)?;
+        let wide = root.checked_mul(1 << 64).ok_or(OracleError::MathOverflow)?;
+        match self.exponent > shift as i32 {
+            true => wide.checked_mul(power).ok_or_else(|| OracleError::MathOverflow.into()),
+            false => Ok(wide / power),
+        }
+    }
+
+    /// The price of one raw unit of a token, from that of a whole one.
+    pub fn per_raw_unit(self, decimals: u8) -> Result<Self> {
+        let exponent = self.exponent.checked_sub(decimals.into()).ok_or(OracleError::MathOverflow)?;
+        Ok(Self { exponent, ..self })
+    }
+
+    /// The sum of two prices, rounded down. One too small to change the other is left out.
+    pub fn plus(self, other: Price) -> Result<Self> {
+        match self.aligned(other) {
+            Some((a, b)) => {
+                Self::new(a.checked_add(b).ok_or(OracleError::MathOverflow)?, self.exponent.min(other.exponent))
+            }
+            None => Ok(if self.exponent > other.exponent { self } else { other }),
+        }
+    }
+
     /// `2 × sqrt(self × other)`, rounded down.
     pub fn twice_geometric_mean(self, other: Price) -> Result<Self> {
         let mut exponent = self.exponent.checked_add(other.exponent).ok_or(OracleError::MathOverflow)?;

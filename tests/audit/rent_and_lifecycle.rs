@@ -123,7 +123,9 @@ fn lamports_sent_to_a_margin_address_before_it_exists_do_not_block_it() {
     let griefer = funded_keypair(&mut env.svm);
     let owner = funded_keypair(&mut env.svm);
     let margin = margin_pda(&owner.pubkey()).0;
-    for amount in [1u64, 1_000_000, 10_000_000_000 - 1] {
+    // The network refuses to leave a new address with less than an empty account's rent.
+    let least = env.svm.minimum_balance_for_rent_exemption(0);
+    for amount in [least, least + 1_000_000, 10_000_000_000 - 1] {
         let target = funded_keypair(&mut env.svm);
         let address = margin_pda(&target.pubkey()).0;
         env.svm.airdrop(&griefer.pubkey(), amount + 10_000).unwrap();
@@ -132,7 +134,7 @@ fn lamports_sent_to_a_margin_address_before_it_exists_do_not_block_it() {
         assert_eq!(fetch_margin(&env.svm, &target.pubkey()).authority, target.pubkey());
         assert!(env.lamports(&address) >= env.rent_for(&address), "still rent exempt");
     }
-    send(&mut env.svm, &griefer, &[system_transfer(&griefer.pubkey(), &margin, 1)], &[]).unwrap();
+    send(&mut env.svm, &griefer, &[system_transfer(&griefer.pubkey(), &margin, least)], &[]).unwrap();
     send(&mut env.svm, &owner, &[ix_user_create_margin(&owner.pubkey(), &owner.pubkey())], &[]).unwrap();
 }
 
@@ -144,7 +146,8 @@ fn lamports_sent_to_a_debt_position_address_before_the_first_borrow_do_not_block
     env.deposit(&user, &sol, 10 * SOL).unwrap();
     let griefer = funded_keypair(&mut env.svm);
     let position = debt_position_pda(&margin, &reserve_pda(&usdc).0).0;
-    send(&mut env.svm, &griefer, &[system_transfer(&griefer.pubkey(), &position, 1_000)], &[]).unwrap();
+    let least = env.svm.minimum_balance_for_rent_exemption(0);
+    send(&mut env.svm, &griefer, &[system_transfer(&griefer.pubkey(), &position, least)], &[]).unwrap();
     env.borrow(&user, &usdc, 100 * USDC).expect("the borrow still creates the position");
     assert_eq!(fetch_debt_position(&env.svm, &margin, &usdc).margin_account, margin);
     assert!(env.lamports(&position) >= env.rent_for(&position));

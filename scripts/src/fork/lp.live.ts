@@ -189,7 +189,7 @@ test("the value of an LP token does not follow a large swap in its pool", async 
   await syncPoolsOnFork(conn);
 });
 
-test("a pool without an LP token is for swaps only", async () => {
+test("the LP token flows refuse a pool without one", async () => {
   const { margin, lp } = await openMargin(direct());
   const pools = loadPools().filter(({ poolType }) => poolType === "clmm");
   assert.ok(pools.length > 0);

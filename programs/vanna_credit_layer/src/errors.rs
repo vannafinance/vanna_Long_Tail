@@ -118,4 +118,8 @@ pub enum VannaError {
     AssetNotBorrowable,
     #[msg("The maximum leverage is above 1x and at most 21x")]
     InvalidMaxLeverage,
+    #[msg("The margin holds the most liquidity positions it may; close one first")]
+    TooManyPositions,
+    #[msg("The margin still holds liquidity positions; close them first")]
+    PositionsOpen,
 }

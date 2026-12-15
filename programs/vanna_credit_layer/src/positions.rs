@@ -1,5 +1,6 @@
-//! Reading a margin's positions from an instruction's remaining accounts: each token group (its asset and its vault) and
-//! each debt group (asset, pool and the margin's debt position), checked before anything counts.
+//! Reading a margin's positions from an instruction's remaining accounts: each token group (its asset and its vault),
+//! each debt group (asset, pool and the margin's debt position) and the margin's token account for the NFT of each
+//! liquidity position, checked before anything counts.
 use crate::constants::{ALL_TOKENS, ASSET_SEED, DEBT_SEED, RESERVE_SEED};
 use crate::errors::VannaError;
 use crate::state::asset_config::AssetConfig;
@@ -66,7 +67,8 @@ impl Tokens {
 }
 
 /// Which positions an instruction's remaining accounts list, in order: a token group for each of `tokens`, then a
-/// debt group for each active debt. The token and the debt an instruction names among its own accounts are left out.
+/// debt group for each active debt, then the NFT account of each liquidity position: no owner can leave one out. The token
+/// and the debt an instruction names among its own accounts are left out.
 #[derive(Clone, Copy, Debug)]
 pub struct PositionList {
     pub tokens: Tokens,
@@ -96,7 +98,7 @@ pub fn position_accounts_len(margin: &MarginAccount, protocol: &ProtocolConfig, 
         }
     };
     let debts = margin.active_debt_indexes().filter(|i| Some(*i) != named_debt).count();
-    Ok(tokens * COLLATERAL_GROUP_LEN + debts * DEBT_GROUP_LEN)
+    Ok(tokens * COLLATERAL_GROUP_LEN + debts * DEBT_GROUP_LEN + margin.positions().count())
 }
 
 pub fn split_positions<'a, 'info>(
@@ -195,7 +197,19 @@ pub fn collect_holdings<'info>(
         holdings.push(Holding::token(&asset_config, current_debt_assets, true));
     }
 
+    for nft_mint in margin.positions() {
+        let nft_account = &next_group(1)?[0];
+        holdings.push(Holding::position(nft_mint, held_nft(nft_account, &margin_key, &nft_mint)?));
+    }
+
     Ok(holdings)
+}
+
+/// 1 while the margin holds the NFT of a liquidity position, and 0 once the position is closed. Only the margin's
+/// associated account counts, and only while a liquidator could take the NFT from it: not when it is frozen.
+pub fn held_nft(nft_account: &AccountInfo, margin: &Pubkey, nft_mint: &Pubkey) -> Result<u64> {
+    verify_associated_token_account(nft_account.key, margin, nft_mint, &anchor_spl::token_2022::ID)?;
+    counted_amount(nft_account)
 }
 
 /// Re-reads each token holding's vault after a call, once: the holding counts only what `held` counts (a frozen
@@ -257,7 +271,7 @@ pub fn token_amount(info: &AccountInfo) -> Result<u64> {
     Ok(read_token_account(info)?.map_or(0, |account| account.amount))
 }
 
-fn read_token_account(info: &AccountInfo) -> Result<Option<TokenAccount>> {
+pub fn read_token_account(info: &AccountInfo) -> Result<Option<TokenAccount>> {
     if info.data_is_empty() {
         return Ok(None);
     }

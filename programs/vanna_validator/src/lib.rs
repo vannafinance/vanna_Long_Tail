@@ -44,6 +44,7 @@ pub(crate) fn permit(margin: u16, spent: &[(u16, u64)], received: &[u16]) -> Res
         tokens_in: received.to_vec(),
         tokens_out: spent.iter().map(|(vault, _)| *vault).collect(),
         max_spent: spent.iter().map(|(_, amount)| *amount).collect(),
+        position_nft: None,
     })
 }
 

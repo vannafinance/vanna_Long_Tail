@@ -1,4 +1,4 @@
-use crate::constants::{MARGIN_SEED, MAX_ASSETS};
+use crate::constants::{MARGIN_SEED, MAX_ASSETS, MAX_POSITIONS};
 use crate::errors::VannaError;
 use crate::state::protocol_config::TokenLimit;
 use anchor_lang::prelude::*;
@@ -21,6 +21,9 @@ pub struct MarginAccount {
     pub bump: u8,
     /// One bit per asset index: the allowed tokens this margin holds. Only these count as its collateral.
     pub held_token_bits: [u64; 4],
+    /// The NFT mints of the liquidity positions this margin holds, the default key in unused slots. Like the held tokens,
+    /// these are the ones its owner used through `margin_execute`: an NFT anyone else sends counts for nothing.
+    pub position_mints: [Pubkey; MAX_POSITIONS as usize],
     pub reserved: [u8; 5],
 }
 
@@ -80,6 +83,7 @@ impl MarginAccount {
             event_sequence: 0,
             bump,
             held_token_bits: [0; 4],
+            position_mints: [Pubkey::default(); MAX_POSITIONS as usize],
             reserved: [0u8; 5],
         }
     }
@@ -109,12 +113,41 @@ impl MarginAccount {
             held.hold(index)?;
         }
         held.release_empty(observed);
+        let count = held.count() + self.positions().count();
         require!(
-            !held.adds_to(&self.held_tokens()) || held.count() <= usize::from(limit.max_tokens),
+            !held.adds_to(&self.held_tokens()) || count <= usize::from(limit.max_tokens),
             VannaError::TooManyTokensHeld
         );
         self.held_token_bits = held.bits;
         Ok(())
+    }
+
+    /// The liquidity positions the margin holds, by NFT mint.
+    pub fn positions(&self) -> impl Iterator<Item = Pubkey> + '_ {
+        self.position_mints.iter().copied().filter(|mint| *mint != Pubkey::default())
+    }
+
+    pub fn holds_position(&self, mint: &Pubkey) -> bool {
+        self.positions().any(|held| held == *mint)
+    }
+
+    /// Lists a position whose NFT the margin holds, or takes a closed one off the list. A position counts against the token
+    /// limit like a token, since a liquidation has to list it too.
+    pub fn track_position(&mut self, mint: Pubkey, is_held: bool, limit: &TokenLimit) -> Result<()> {
+        if self.holds_position(&mint) == is_held {
+            return Ok(());
+        }
+        let (from, to) = if is_held { (Pubkey::default(), mint) } else { (mint, Pubkey::default()) };
+        let slot = self.position_mints.iter_mut().find(|held| **held == from).ok_or(VannaError::TooManyPositions)?;
+        *slot = to;
+        let count = self.held_tokens().count() + self.positions().count();
+        require!(!is_held || count <= usize::from(limit.max_tokens), VannaError::TooManyTokensHeld);
+        Ok(())
+    }
+
+    /// Every position went to a liquidator.
+    pub fn clear_positions(&mut self) {
+        self.position_mints = Default::default();
     }
 
     /// Releases each held token whose vault an instruction `observed` empty. Releasing never fails and never

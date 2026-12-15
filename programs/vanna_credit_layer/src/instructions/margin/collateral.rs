@@ -120,7 +120,7 @@ pub fn user_deposit_collateral<'info>(ctx: Context<'info, UserDepositCollateral<
 fn lifts_over_the_line<'info>(ctx: &Context<'info, UserDepositCollateral<'info>>, vault_amount: u64) -> Result<()> {
     let (margin, protocol, asset) =
         (&ctx.accounts.margin_account, &ctx.accounts.protocol_config, &ctx.accounts.asset_config);
-    let list = PositionList { tokens: Tokens::Held, named_token: Some(asset.asset_index), named_debt: None };
+    let list = PositionList { named_token: Some(asset.asset_index), ..PositionList::all(Tokens::Held) };
     let (positions, agent_accounts) = split_positions(ctx.remaining_accounts, margin, protocol, list)?;
     let mut holdings = collect_holdings(margin, protocol, positions, ctx.program_id, &Clock::get()?, list)?;
     holdings.push(Holding::token(asset, vault_amount, false));
@@ -191,7 +191,7 @@ pub fn user_withdraw_collateral<'info>(
         u128::MAX
     } else {
         let protocol = &ctx.accounts.protocol_config;
-        let list = PositionList { tokens: Tokens::of(tokens), named_token: Some(asset_index), named_debt: None };
+        let list = PositionList { named_token: Some(asset_index), ..PositionList::all(Tokens::of(tokens)) };
         let (positions, agent_accounts) =
             split_positions(ctx.remaining_accounts, &ctx.accounts.margin_account, protocol, list)?;
         let mut holdings =

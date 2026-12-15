@@ -33,6 +33,7 @@ fn permit() -> CallPermit {
         tokens_in: vec![8],
         tokens_out: vec![7],
         max_spent: vec![100],
+        position_nft: None,
     }
 }
 

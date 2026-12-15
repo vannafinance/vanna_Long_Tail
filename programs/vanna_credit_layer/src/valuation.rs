@@ -1,9 +1,10 @@
 //! Pricing a margin's positions and the health that decides borrows, withdrawals, external calls and liquidations.
-use crate::constants::{BASIS_POINTS, MAX_STALE_COLLATERAL_BPS, UNCAPPED, WAD};
+use crate::constants::{BASIS_POINTS, MAX_STALE_COLLATERAL_BPS, POSITION_WEIGHT_BPS, UNCAPPED, WAD};
 use crate::errors::VannaError;
 use crate::interface::{get_price, AgentAccounts, PriceChecks, PriceQuery, PriceResult};
 use crate::math::{mul_div_floor, mul_div_ratio};
 use crate::state::asset_config::AssetConfig;
+use crate::state::margin_account::EMPTY_ASSET_INDEX;
 use anchor_lang::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +14,7 @@ pub struct Holding {
     pub query: PriceQuery,
     pub cap: u64,
     pub is_debt: bool,
+    pub is_position: bool,
     pub lends: bool,
     pub weight_bps: u16,
 }
@@ -25,8 +27,24 @@ impl Holding {
             query: PriceQuery::token(asset.mint, amount, is_debt),
             cap: if is_debt { UNCAPPED } else { asset.max_collateral_per_margin },
             is_debt,
+            is_position: false,
             lends: asset.collateral_enabled,
             weight_bps: asset.weight(),
+        }
+    }
+
+    /// A liquidity position: its NFT, of which a margin holds 1 or 0. An NFT is in no asset config, so `oracle_for` says
+    /// which oracle prices it.
+    pub fn position(nft_mint: Pubkey, amount: u64) -> Self {
+        Self {
+            asset_index: EMPTY_ASSET_INDEX,
+            oracle: Pubkey::default(),
+            query: PriceQuery::token(nft_mint, amount, false),
+            cap: UNCAPPED,
+            is_debt: false,
+            is_position: true,
+            lends: true,
+            weight_bps: POSITION_WEIGHT_BPS,
         }
     }
 
@@ -43,7 +61,7 @@ impl Holding {
     }
 
     pub fn is_token(&self) -> bool {
-        !self.is_debt
+        !self.is_debt && !self.is_position
     }
 
     fn is_priced(&self) -> bool {
@@ -140,7 +158,7 @@ pub fn calculate_health(collaterals: &[CollateralValuation], debts: &[DebtValuat
 }
 
 /// A margin's positions, priced. The health factor is the value of every token the margin holds (borrowed funds, farm
-/// receipts and LP tokens included), each times its asset's weight, over the value of everything it owes:
+/// receipts, LP tokens and liquidity positions included), each times its weight, over the value of everything it owes:
 ///
 /// | action           | allowed when, after it                                                                       |
 /// |------------------|----------------------------------------------------------------------------------------------|
@@ -320,12 +338,18 @@ pub fn require_checks(checks: PriceChecks, required: PriceChecks) -> Result<()> 
 /// The oracles that price `holdings`, each once: the programs whose accounts an instruction's agent segments carry.
 pub fn agents_of(holdings: &[Holding]) -> Vec<Pubkey> {
     let mut agents: Vec<Pubkey> = Vec::new();
-    for key in holdings.iter().map(|h| h.oracle) {
+    for key in holdings.iter().filter(|h| !h.is_position).map(|h| h.oracle) {
         if !agents.contains(&key) {
             agents.push(key);
         }
     }
     agents
+}
+
+/// The oracle that prices a holding: its asset's, and for a liquidity position the one that prices the margin's tokens.
+fn oracle_for(holding: &Holding, holdings: &[Holding]) -> Pubkey {
+    let asset = if holding.is_position { holdings.iter().find(|h| !h.is_position) } else { Some(holding) };
+    asset.map_or(Pubkey::default(), |asset| asset.oracle)
 }
 
 #[inline(never)]
@@ -336,8 +360,9 @@ pub fn value_holdings(holdings: &[Holding], agents: &AgentAccounts) -> Result<Va
         if done[i] {
             continue;
         }
-        let oracle = holdings[i].oracle;
-        let members: Vec<usize> = (i..holdings.len()).filter(|j| !done[*j] && holdings[*j].oracle == oracle).collect();
+        let oracle = oracle_for(&holdings[i], holdings);
+        let members: Vec<usize> =
+            (i..holdings.len()).filter(|j| !done[*j] && oracle_for(&holdings[*j], holdings) == oracle).collect();
         let queries: Vec<PriceQuery> = members.iter().map(|j| holdings[*j].query).collect();
         let (program, accounts) = agents.get(&oracle)?;
         let answers = get_price(program, accounts, &queries)?;

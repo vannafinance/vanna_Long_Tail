@@ -12,6 +12,8 @@ pub const BOME_MINT: Pubkey = pubkey!("ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J
 pub const WIF_MINT: Pubkey = pubkey!("EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm");
 pub const JUP_MINT: Pubkey = pubkey!("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN");
 pub const RAY_MINT: Pubkey = pubkey!("4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R");
+/// Tokenized gold, a Token-2022 mint with every control its issuer keeps.
+pub const GLDX_MINT: Pubkey = pubkey!("Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re");
 pub const POPCAT_MINT: Pubkey = pubkey!("7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr");
 
 /// The stablecoin band, $0.98 to $1.02.

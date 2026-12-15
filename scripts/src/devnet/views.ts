@@ -172,8 +172,12 @@ export const VIEWS: Record<string, Command> = {
   "get-position-summary": async (ctx) => {
     const { owner, positions, summary } = await healthView(ctx);
     const byMint = new Map((await registeredAssets(ctx.program)).map(({ mint, key }) => [mint.toBase58(), key]));
+    const nameOf = (mint: PublicKey) => byMint.get(mint.toBase58()) ?? mint.toBase58();
     const rows = (list: Position[]) =>
-      list.map((p) => ({ asset: byMint.get(p.mint.toBase58()) ?? p.mint.toBase58(), amount: formatTokenAmount(p.amount, p.decimals), valueUsd: formatUsd(p.value) }));
+      list.map((p) => {
+        const asset = p.liquidity ? `${p.liquidity.mints.map(nameOf).join("/")} position ${p.mint.toBase58()}` : nameOf(p.mint);
+        return { asset, amount: formatTokenAmount(p.amount, p.decimals), valueUsd: formatUsd(p.value) };
+      });
     print({ owner: owner.toBase58(), held: rows(positions.filter((p) => !p.isDebt)), owed: rows(positions.filter((p) => p.isDebt)), ...summary });
   },
 };

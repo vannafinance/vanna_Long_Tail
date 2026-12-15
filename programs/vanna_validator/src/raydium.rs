@@ -1,6 +1,8 @@
-//! Raydium: a margin may swap an exact input through one AMM v4, CPMM or CLMM pool, and add liquidity to an AMM v4 or
-//! CPMM pool or take it out, which gives and takes the pool's LP token. A CLMM position is an NFT instead of a token, so a
-//! margin may only swap there.
+//! Raydium: a margin may swap an exact input through one AMM v4, CPMM or CLMM pool, and add liquidity to a pool or take it
+//! out. An AMM v4 or CPMM pool gives and takes its LP token for it. A CLMM pool keeps it in a position the margin holds the
+//! NFT of: the margin may put liquidity in, take it out with the fees it earned, and close an empty position. It may not
+//! open one, since Raydium has the signer pay for the new accounts and a margin cannot: the owner opens it empty, with the
+//! NFT going to the margin.
 //!
 //! Every check rests on positions and bytes Raydium reads the same way. The pool is not checked here: the LP token has to
 //! be one of the margin's own allowed tokens, Raydium itself holds the call to the least amounts in its data, and the
@@ -21,6 +23,9 @@ pub const SWAP_BASE_INPUT: [u8; 8] = [143, 190, 90, 218, 196, 30, 51, 222];
 pub const CPMM_DEPOSIT: [u8; 8] = [242, 35, 198, 137, 82, 225, 242, 182];
 pub const CPMM_WITHDRAW: [u8; 8] = [183, 18, 70, 156, 148, 109, 161, 34];
 pub const SWAP_V2: [u8; 8] = [43, 4, 237, 11, 26, 201, 30, 98];
+pub const INCREASE_LIQUIDITY_V2: [u8; 8] = [133, 29, 89, 223, 69, 238, 176, 10];
+pub const DECREASE_LIQUIDITY_V2: [u8; 8] = [58, 127, 188, 62, 79, 82, 196, 96];
+pub const CLOSE_POSITION: [u8; 8] = [123, 134, 81, 0, 49, 68, 98, 98];
 
 pub fn amm_v4_permit(data: &[u8], accounts: &[Pubkey]) -> Result<CallPermit> {
     match (data.first(), data.len()) {
@@ -73,10 +78,35 @@ pub fn cpmm_permit(data: &[u8], accounts: &[Pubkey]) -> Result<CallPermit> {
 }
 
 pub fn clmm_permit(data: &[u8], accounts: &[Pubkey]) -> Result<CallPermit> {
-    // `swap_v2(amount, other_amount_threshold, sqrt_price_limit_x64, is_base_input)`, at least 13 accounts: the margin
-    // (0), config, pool, the margin's input vault (3, pays), its output vault (4, receives), the pool's own, then tick
-    // arrays. `is_base_input` must be true, or `amount` would be the output and the spend unbounded here.
-    require!(selector(data) == Some(SWAP_V2) && data.len() == 41 && data[40] == 1, ValidatorError::CallNotAllowed);
-    require!(accounts.len() >= 13, ValidatorError::WrongAccountCount);
-    permit(0, &[(3, u64_at(data, 8))], &[4])
+    match (selector(data), data.len()) {
+        // `swap_v2(amount, other_amount_threshold, sqrt_price_limit_x64, is_base_input)`, at least 13 accounts: the
+        // margin (0), config, pool, the margin's input vault (3, pays), its output vault (4, receives), the pool's own,
+        // then tick arrays. `is_base_input` must be true, or `amount` would be the output and the spend unbounded here.
+        (Some(SWAP_V2), 41) if data[40] == 1 => {
+            require!(accounts.len() >= 13, ValidatorError::WrongAccountCount);
+            permit(0, &[(3, u64_at(data, 8))], &[4])
+        }
+        // `increase_liquidity_v2(liquidity: u128, amount_0_max, amount_1_max, base_flag: Option<bool>)`, at least 15
+        // accounts: the margin (0), its NFT account (1), pool, protocol position, the position, two tick arrays, the
+        // margin's token 0 (7) and token 1 (8) vaults (pay), then the pool's own.
+        (Some(INCREASE_LIQUIDITY_V2), 41 | 42) => {
+            require!(accounts.len() >= 15, ValidatorError::WrongAccountCount);
+            let call = permit(0, &[(7, u64_at(data, 24)), (8, u64_at(data, 32))], &[])?;
+            Ok(CallPermit { position_nft: Some(1), ..call })
+        }
+        // `decrease_liquidity_v2(liquidity: u128, amount_0_min, amount_1_min)`, at least 16 accounts: the margin (0), its
+        // NFT account (1), the position, pool, protocol position, the pool's two vaults, two tick arrays, the
+        // margin's token 0 (9) and token 1 (10) vaults (receive), then the pool's own. It also pays out the fees earned.
+        (Some(DECREASE_LIQUIDITY_V2), 40) => {
+            require!(accounts.len() >= 16, ValidatorError::WrongAccountCount);
+            Ok(CallPermit { position_nft: Some(1), ..permit(0, &[], &[9, 10])? })
+        }
+        // `close_position()`, at least 6 accounts: the margin (0, gets the rent back), the NFT's mint, the margin's NFT
+        // account (2), the position. Raydium refuses it while the position holds liquidity or uncollected fees.
+        (Some(CLOSE_POSITION), 8) => {
+            require!(accounts.len() >= 6, ValidatorError::WrongAccountCount);
+            Ok(CallPermit { position_nft: Some(2), ..permit(0, &[], &[])? })
+        }
+        _ => err!(ValidatorError::CallNotAllowed),
+    }
 }

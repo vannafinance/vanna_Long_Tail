@@ -16,6 +16,7 @@ fn permit(margin_indexes: &[u16], spent: u16, received: u16) -> CallPermit {
         tokens_in: vec![received],
         tokens_out: vec![spent],
         max_spent: vec![AMOUNT],
+        position_nft: None,
     }
 }
 
@@ -119,6 +120,7 @@ fn liquidity(margin: u16, spent: &[(u16, u64)], received: &[u16]) -> CallPermit 
         tokens_in: received.to_vec(),
         tokens_out: spent.iter().map(|(index, _)| *index).collect(),
         max_spent: spent.iter().map(|(_, amount)| *amount).collect(),
+        position_nft: None,
     }
 }
 
@@ -178,21 +180,64 @@ fn raydium_cpmm_adds_and_removes_liquidity() {
     is_only(raydium::cpmm_permit, &remove, 8, 14, liquidity(0, &[(3, A)], &[4, 5]), &[8]);
 }
 
-/// What a margin gets from a concentrated pool is a position account the oracle cannot price, so every liquidity
-/// instruction of one is refused, whatever comes with it.
+/// The one call is `expected` for `count` accounts and more: Raydium reads optional accounts and reward vaults after them.
+fn is_only_with_more_accounts(data: &[u8], count: usize, expected: CallPermit, amounts_at: &[usize]) {
+    let review: Review = raydium::clmm_permit;
+    for extra in [0, 1, 6] {
+        assert_eq!(review(data, &keys(count + extra)).unwrap(), expected);
+    }
+    for byte in 0..8 {
+        let mut other = data.to_vec();
+        other[byte] ^= 0x55;
+        assert!(review(&other, &keys(count)).is_err(), "another instruction, byte {byte}");
+    }
+    for len in 0..data.len() {
+        assert!(review(&data[..len], &keys(count)).is_err(), "cut to {len} bytes");
+    }
+    for other in 0..count {
+        assert!(review(data, &keys(other)).is_err(), "{other} accounts");
+    }
+    for at in amounts_at {
+        let mut nothing = data.to_vec();
+        nothing[*at..*at + 8].fill(0);
+        assert!(review(&nothing, &keys(count)).is_err(), "nothing of the amount at {at}");
+    }
+}
+
 #[test]
-fn positions_that_are_not_tokens_are_refused() {
+fn raydium_clmm_changes_the_liquidity_of_a_position_the_margin_holds() {
+    let position = |permit: CallPermit, nft_account: u16| CallPermit { position_nft: Some(nft_account), ..permit };
+    let liquidity_words = words(&[5, 0, A, B]);
+
+    let add = call(&raydium::INCREASE_LIQUIDITY_V2, &[&liquidity_words, &[0]]);
+    is_only_with_more_accounts(&add, 15, position(liquidity(0, &[(7, A), (8, B)], &[]), 1), &[24, 32]);
+    // With a base flag, Raydium works the liquidity out of one of the two amounts, still within both.
+    let by_amount = call(&raydium::INCREASE_LIQUIDITY_V2, &[&liquidity_words, &[1, 1]]);
+    assert!(raydium::clmm_permit(&by_amount, &keys(15)).is_ok());
+    assert!(raydium::clmm_permit(&[by_amount, vec![0]].concat(), &keys(15)).is_err());
+
+    let remove = call(&raydium::DECREASE_LIQUIDITY_V2, &[&liquidity_words]);
+    is_only_with_more_accounts(&remove, 16, position(liquidity(0, &[], &[9, 10]), 1), &[]);
+    assert!(raydium::clmm_permit(&[remove, vec![0]].concat(), &keys(16)).is_err());
+
+    is_only_with_more_accounts(&raydium::CLOSE_POSITION, 6, position(liquidity(0, &[], &[]), 2), &[]);
+    assert!(raydium::clmm_permit(&[raydium::CLOSE_POSITION.to_vec(), vec![0]].concat(), &keys(6)).is_err());
+}
+
+/// Raydium has the signer pay for a new position's accounts, which a margin cannot. The older calls name other accounts.
+#[test]
+fn raydium_clmm_opens_no_position_and_takes_no_older_call() {
     let refused = [
         ("open_position", [135, 128, 47, 77, 15, 152, 240, 49]),
         ("open_position_v2", [77, 184, 74, 214, 112, 86, 241, 199]),
         ("open_position_with_token22_nft", [77, 255, 174, 82, 125, 29, 201, 46]),
-        ("increase_liquidity_v2", [133, 29, 89, 223, 69, 238, 176, 10]),
-        ("decrease_liquidity_v2", [58, 127, 188, 62, 79, 82, 196, 96]),
+        ("increase_liquidity", [46, 156, 243, 118, 13, 205, 251, 178]),
+        ("decrease_liquidity", [160, 38, 208, 111, 104, 91, 44, 1]),
     ];
     for (name, selector) in refused {
-        for len in [0, 8, 16, 17, 33, 34, 50, 101] {
+        for len in [0, 8, 16, 17, 32, 33, 34, 50, 101] {
             let data = call(&selector, &[&vec![1; len]]);
-            for count in [7, 11, 13, 14, 15, 16, 20, 30] {
+            for count in [6, 7, 11, 13, 14, 15, 16, 20, 30] {
                 assert!(raydium::clmm_permit(&data, &keys(count)).is_err(), "{name}, {len} bytes, {count} accounts");
             }
         }

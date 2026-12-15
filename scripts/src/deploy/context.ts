@@ -38,6 +38,10 @@ export const DEFAULT_BORROW_LINE_BPS = Number(coreConstant("DEFAULT_BORROW_LINE_
 export const DEFAULT_MAX_LEVERAGE_BPS = Number(coreConstant("DEFAULT_MAX_LEVERAGE_BPS"));
 export const MAX_MAX_LEVERAGE_BPS = Number(coreConstant("MAX_MAX_LEVERAGE_BPS"));
 export const MAX_TOTAL_POSITIONS = Number(coreConstant("MAX_TOTAL_POSITIONS"));
+/** The most liquidity positions a margin may hold. */
+export const MAX_POSITIONS = Number(coreConstant("MAX_POSITIONS"));
+/** How much of a liquidity position's value counts in the health factor. */
+export const POSITION_WEIGHT_BPS = Number(coreConstant("POSITION_WEIGHT_BPS"));
 export const MIN_INITIAL_SHARES = coreConstant("MIN_INITIAL_SHARES");
 export const MAX_ASSETS = coreMaxAssets();
 

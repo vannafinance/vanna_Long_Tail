@@ -23,12 +23,14 @@ import { marginPda } from "../lib/pda";
 import { PoolVaults, readPool } from "../lib/pools";
 import { sendV0 } from "../lib/send";
 import { MarginClient } from "../margin/client";
+import { ClmmClient } from "../margin/clmm";
 import { getHealth } from "../margin/health";
 import { LpClient } from "../margin/lp";
 import { JupiterAdapter } from "../swap/jupiter";
 import { RaydiumAdapter } from "../swap/raydium";
 import { SwapRouter } from "../swap/router";
 import { SwapAdapter } from "../swap/types";
+import { CLMM_POOL, readU128, writeU128 } from "./pools";
 import { syncPricesOnFork } from "./prices";
 import { callForkCheatcode, setAccount } from "./pyth";
 import { forkClientOptions, JUPITER_DEXES } from "./swaps";
@@ -44,8 +46,6 @@ export const SLIPPAGE_BPS = 100;
 /** Prices are good for 120 seconds; a test that needs them starts with at least half of that left. */
 const REFRESH_AFTER_MS = 60_000;
 const TOKEN_AMOUNT = 64;
-/** Where a CLMM pool keeps its tick spacing, its active liquidity, the square root of its price and its tick. */
-const CLMM = { tickSpacing: 235, liquidity: 237, sqrtPriceX64: 253, tick: 269 };
 
 /** What a test multiplies a token's price by: at CoinGecko, in its deepest pool, and at Pyth. */
 export interface Factors {
@@ -120,17 +120,12 @@ export async function movePool(token: Token, factor: number): Promise<void> {
 async function moveClmm(address: PublicKey, pool: PoolVaults, factor: number): Promise<void> {
   const account = (await conn.getAccountInfo(address))!;
   const data = Buffer.from(account.data);
-  const u128 = (at: number) => data.readBigUInt64LE(at) + (data.readBigUInt64LE(at + 8) << 64n);
-  const write = (value: bigint, at: number) => {
-    data.writeBigUInt64LE(value & ((1n << 64n) - 1n), at);
-    data.writeBigUInt64LE(value >> 64n, at + 8);
-  };
-  const sqrtPriceX64 = (u128(CLMM.sqrtPriceX64) * BigInt(Math.round(Math.sqrt(factor) * 1e15))) / 1_000_000_000_000_000n;
-  const from = data.readInt32LE(CLMM.tick);
+  const sqrtPriceX64 = (readU128(data, CLMM_POOL.sqrtPriceX64) * BigInt(Math.round(Math.sqrt(factor) * 1e15))) / 1_000_000_000_000_000n;
+  const from = data.readInt32LE(CLMM_POOL.tick);
   const to = Math.floor((2 * Math.log(Number(sqrtPriceX64) / 2 ** 64)) / Math.log(1.0001));
   const [low, high] = [Math.min(from, to), Math.max(from, to)];
 
-  const span = data.readUInt16LE(CLMM.tickSpacing) * TICK_ARRAY_SIZE;
+  const span = data.readUInt16LE(CLMM_POOL.tickSpacing) * TICK_ARRAY_SIZE;
   const arrays: PublicKey[] = [];
   for (let start = Math.floor(low / span) * span; start <= high; start += span) arrays.push(getPdaTickArrayAddress(pool.dex.program, address, start).publicKey);
   let crossed = 0n;
@@ -140,9 +135,9 @@ async function moveClmm(address: PublicKey, pool: PoolVaults, factor: number): P
       for (const { tick, liquidityNet } of TickArrayLayout.decode(array.data).ticks) if (tick > low && tick <= high) crossed += BigInt(liquidityNet.toString());
     }
   }
-  write(u128(CLMM.liquidity) + (to > from ? crossed : -crossed), CLMM.liquidity);
-  write(sqrtPriceX64, CLMM.sqrtPriceX64);
-  data.writeInt32LE(to, CLMM.tick);
+  writeU128(data, CLMM_POOL.liquidity, readU128(data, CLMM_POOL.liquidity) + (to > from ? crossed : -crossed));
+  writeU128(data, CLMM_POOL.sqrtPriceX64, sqrtPriceX64);
+  data.writeInt32LE(to, CLMM_POOL.tick);
   await setAccount(conn, address, account.lamports, data, account.owner);
 }
 
@@ -225,7 +220,7 @@ export async function openMargin(router?: SwapRouter) {
     await run("deposit-collateral", { asset: assetOf(token), amount: String(amount) });
   };
   const options = forkClientOptions(conn, wallet, program, router);
-  return { wallet, program, margin, run, deposit, options, client: new MarginClient(options), lp: new LpClient(options), health: () => getHealth(program, margin) };
+  return { wallet, program, margin, run, deposit, options, client: new MarginClient(options), lp: new LpClient(options), clmm: new ClmmClient(options), health: () => getHealth(program, margin) };
 }
 export const assetOf = (token: Token) => token.symbol.toLowerCase();
 

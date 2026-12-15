@@ -8,13 +8,14 @@ import * as anchor from "@coral-xyz/anchor";
 import { forkConnection, loadKeypair, programAs } from "../lib/chain";
 import { parseArgs } from "../lib/cli";
 import { loadEnv } from "../lib/env";
+import { CLMM } from "./clmm";
 import { Command } from "./context";
 import { LENDING } from "./lending";
 import { LP } from "./lp";
 import { MARGIN } from "./margin";
 import { VIEWS } from "./views";
 
-const COMMANDS: Record<string, Command> = { ...LENDING, ...MARGIN, ...LP, ...VIEWS };
+const COMMANDS: Record<string, Command> = { ...LENDING, ...MARGIN, ...LP, ...CLMM, ...VIEWS };
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
@@ -24,6 +25,7 @@ async function main(): Promise<void> {
     console.error(`Lending: ${Object.keys(LENDING).join(", ")}`);
     console.error(`Margin:  ${Object.keys(MARGIN).join(", ")}`);
     console.error(`Pools:   ${Object.keys(LP).join(", ")}`);
+    console.error(`Ranges:  ${Object.keys(CLMM).join(", ")}`);
     console.error(`Views:   ${Object.keys(VIEWS).join(", ")}`);
     console.error("Protocol setup (assets, pools, lines, modes, admin handover): npm run deploy");
     process.exit(command ? 1 : 0);

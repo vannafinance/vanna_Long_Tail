@@ -12,7 +12,8 @@ const PROTOCOL_CONFIG_DISCRIMINATOR: [u8; 8] = [207, 91, 250, 28, 152, 179, 215,
 pub const GET_PRICE: [u8; 8] = [238, 38, 193, 106, 228, 32, 210, 33];
 pub const REVIEW_CALL: [u8; 8] = [183, 124, 54, 159, 103, 200, 237, 25];
 
-/// One token amount to value: what the margin holds of `asset`, or owes of it when `liability`.
+/// One token amount to value: what the margin holds of `asset`, or owes of it when `liability`. A liquidity position
+/// is one token of its NFT's mint.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PriceQuery {
     pub asset: Pubkey,
@@ -86,13 +87,15 @@ pub struct CallContext {
 }
 
 /// The validator's answer: which call accounts must be the margin, which of the margin's token vaults the call may pay
-/// into (`tokens_in`) and spend from (`tokens_out`), and at most how much of each it may spend.
+/// into (`tokens_in`) and spend from (`tokens_out`), at most how much of each it may spend, and the margin's token
+/// account for the NFT of the liquidity position it changes, if any.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
 pub struct CallPermit {
     pub margin_indexes: Vec<u16>,
     pub tokens_in: Vec<u16>,
     pub tokens_out: Vec<u16>,
     pub max_spent: Vec<u64>,
+    pub position_nft: Option<u16>,
 }
 
 pub fn read_answer<T: AnchorDeserialize>(program: &Pubkey) -> Result<T> {

@@ -109,8 +109,11 @@ pub fn user_borrow<'info>(
     let protocol = &ctx.accounts.protocol_config;
     let limit = protocol.token_limit();
     let held_tokens = ctx.accounts.margin_account.held_tokens();
-    let list =
-        PositionList { tokens: Tokens::of(tokens), named_token: Some(asset_index), named_debt: Some(asset_index) };
+    let list = PositionList {
+        named_token: Some(asset_index),
+        named_debt: Some(asset_index),
+        ..PositionList::all(Tokens::of(tokens))
+    };
     let (positions, agent_accounts) =
         split_positions(ctx.remaining_accounts, &ctx.accounts.margin_account, protocol, list)?;
     let mut holdings =

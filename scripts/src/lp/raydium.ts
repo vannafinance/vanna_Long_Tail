@@ -3,13 +3,13 @@
  * instruction that puts it in or takes it out, which `vanna_validator` lets a margin make. The owner may be a wallet or a
  * margin account. A pair is always in the pool's own order. Pool state is read from the RPC for every quote.
  *
- * Raydium's CLMM pools have no LP token: a share of one is a position account, which a margin cannot hold. Margins only
- * swap through those.
+ * Raydium's CLMM pools have no LP token: a share of one is a position with an NFT (`clmm.ts`).
  */
 import { BN } from "@coral-xyz/anchor";
 import { getLiquidityAssociatedAuthority, makeDepositCpmmInInstruction, makeWithdrawCpmmInInstruction, Raydium } from "@raydium-io/raydium-sdk-v2";
 import { createAssociatedTokenAccountIdempotentInstruction, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { tokenProgramOfMint } from "../config/solana";
 import { ata } from "../lib/cli";
 import { readPool } from "../lib/pools";
 
@@ -239,12 +239,15 @@ class CpmmPool implements LpTokenPool {
   }
 }
 
-function checkBps(slippageBps: number): void {
+export function checkBps(slippageBps: number): void {
   if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= BPS) throw new Error(`slippage of ${slippageBps} bps`);
 }
 
-function tokenAccounts(payer: PublicKey, owner: PublicKey, mints: PublicKey[]): TransactionInstruction[] {
-  return mints.map((mint) => createAssociatedTokenAccountIdempotentInstruction(payer, ata(owner, mint), owner, mint));
+export function tokenAccounts(payer: PublicKey, owner: PublicKey, mints: PublicKey[]): TransactionInstruction[] {
+  return mints.map((mint) => {
+    const program = tokenProgramOfMint(mint);
+    return createAssociatedTokenAccountIdempotentInstruction(payer, ata(owner, mint, program), owner, mint, program);
+  });
 }
 
 const minOf = (values: BN[]): BN => values.reduce((a, b) => BN.min(a, b));

@@ -1,7 +1,7 @@
 //! A user's margin account: one per wallet, at a PDA of its owner, so reopening one gets the same address back.
 //!
-//! Closing needs no debt, and leaves the tokens in their vaults: reopening the margin reaches them again. Solana charges
-//! rent, so `user_reclaim_rent` closes an empty vault or a repaid debt position and returns its rent. It needs the
+//! Closing needs no debt and no liquidity position, and leaves the tokens in their vaults: reopening the margin reaches
+//! them again. Solana charges rent, so `user_reclaim_rent` closes an empty vault or a repaid debt position and returns its rent. It needs the
 //! margin open: reclaim first, then close the margin.
 use crate::constants::*;
 use crate::errors::VannaError;
@@ -56,6 +56,7 @@ pub struct UserCloseMargin<'info> {
 
 pub fn user_close_margin(ctx: Context<UserCloseMargin>) -> Result<()> {
     require!(ctx.accounts.margin_account.is_debt_free(), VannaError::OutstandingDebt);
+    require!(ctx.accounts.margin_account.positions().next().is_none(), VannaError::PositionsOpen);
     emit!(MarginClosed {
         margin_account: ctx.accounts.margin_account.key(),
         authority: ctx.accounts.authority.key(),

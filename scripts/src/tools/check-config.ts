@@ -10,7 +10,8 @@
  * account belongs to the program the config names. A CoinGecko price checked against a pool has one in `pools.json`
  * that the oracle can read, owned by a supported program. Each asset's `deposit` setting is reported: a farm receipt is
  * registered with direct deposits off (it only arrives through `margin_execute`). Each LP token is the one its pool mints,
- * and that pool is owned by the program the config names and has the vaults and the two tokens it names. Then pools name
+ * and that pool is owned by the program the config names and has the vaults and the two tokens it names. Each CLMM pool
+ * is Raydium's, holds the two tokens the config names and pays no rewards. Then pools name
  * borrowable assets and integrations are live.
  * Exits 1 when anything would make a deploy step fail.
  */
@@ -19,9 +20,10 @@ import { loadPools } from "../config/pools";
 import { PUBLISH_TIME_OFFSET, pythFeedAccount } from "../lib/chain";
 import { parseArgs } from "../lib/cli";
 import { lpTokens } from "../deploy/sources";
-import { AssetSpec, configFile, loadConfig, LpSpec, NetworkConfig, pythSpecOf, resolveOracle } from "../lib/config";
+import { AssetSpec, configFile, loadConfig, LpSpec, NetworkConfig, ClmmPoolSpec, pythSpecOf, resolveOracle } from "../lib/config";
 import { deepestPool, poolCheckAccounts } from "../lib/feeds";
 import { readPool } from "../lib/pools";
+import { readClmmPool } from "../lp/clmm";
 import { protocolProgram } from "../protocols";
 
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -151,6 +153,19 @@ async function checkLp(conn: Connection, cfg: NetworkConfig, symbol: string, spe
   note("ok", `${label}: LP mint, vaults and tokens as on chain`);
 }
 
+/** A pool for positions: Raydium's CLMM program owns it, it holds the two tokens named, and it pays no rewards. */
+async function checkClmmPool(conn: Connection, cfg: NetworkConfig, name: string, { pool, tokens }: ClmmPoolSpec): Promise<void> {
+  const label = `positions in ${name} ${pool}`;
+  try {
+    const live = (await readClmmPool(conn, new PublicKey(pool))).mints.map(String);
+    const named = tokens.map((token) => cfg.assets[token].mint);
+    if (live.join() !== named.join()) return note("error", `${label}: its tokens on chain: ${live.join(", ")}; in the config: ${named.join(", ")}`);
+    note("ok", `${label}: tokens as on chain, no rewards`);
+  } catch (error) {
+    note("error", `${label}: ${(error as Error).message}`);
+  }
+}
+
 /** Direct deposits: on unless `"deposit": false`. A collateral asset with deposits off only arrives through a farm or a pool. */
 function checkDeposit(symbol: string, spec: AssetSpec, borrowable: boolean): void {
   const deposits = spec.deposit ?? true;
@@ -183,6 +198,7 @@ async function main(): Promise<void> {
   for (const pool of Object.keys(cfg.pools)) {
     if (!cfg.assets[pool]) note("error", `pool ${pool}: not an asset in the config`);
   }
+  for (const [name, spec] of Object.entries(cfg.clmmPools)) await checkClmmPool(conn, cfg, name, spec);
   for (const name of cfg.integrations) {
     const program = protocolProgram(name);
     const account = await conn.getAccountInfo(program);

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod clmm;
 pub mod feeds;
 pub mod jupiter;
 pub mod kamino;
@@ -213,6 +214,11 @@ pub fn token_balance(svm: &LiteSVM, ata: &Pubkey) -> u64 {
 }
 
 pub const TOKEN_2022: Pubkey = anchor_spl::token_2022::ID;
+
+/// The token program that owns a mint.
+pub fn token_program_of(svm: &LiteSVM, mint: &Pubkey) -> Pubkey {
+    svm.get_account(mint).expect("the mint").owner
+}
 
 pub fn ata_for(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) -> Pubkey {
     anchor_spl::associated_token::get_associated_token_address_with_program_id(owner, mint, token_program)
@@ -1126,7 +1132,7 @@ pub fn ix_public_liquidate(liquidator: &Pubkey, margin: &Pubkey, groups: &[Accou
 }
 
 /// The position groups a close-out of `authority`'s margin passes: `held_groups`, with each token vault, reserve and
-/// debt position writable.
+/// debt position and each position's NFT account writable.
 pub fn close_out_groups(svm: &LiteSVM, authority: &Pubkey, mints: &[Pubkey]) -> Vec<AccountMeta> {
     let (margin, _) = margin_pda(authority);
     let registered = registered_assets(svm, mints);
@@ -1135,6 +1141,7 @@ pub fn close_out_groups(svm: &LiteSVM, authority: &Pubkey, mints: &[Pubkey]) -> 
         let reserve = reserve_pda(mint).0;
         writable.extend([reserve, debt_position_pda(&margin, &reserve).0]);
     }
+    writable.extend(fetch_margin(svm, authority).positions().map(|nft_mint| clmm::nft_account(&margin, &nft_mint)));
     held_groups(svm, authority, mints)
         .into_iter()
         .map(|meta| match writable.contains(&meta.pubkey) {
@@ -1145,8 +1152,8 @@ pub fn close_out_groups(svm: &LiteSVM, authority: &Pubkey, mints: &[Pubkey]) -> 
 }
 
 /// The settlement accounts a close-out of `authority`'s margin by `liquidator` needs, from what the chain holds now:
-/// for every held token with a balance, its mint, token program and the liquidator's account; for every debt, its
-/// mint, token program, the liquidator's account and the reserve's vault. Each account once.
+/// for every held token with a balance and every position's NFT, its mint, token program and the liquidator's account; for
+/// every debt, its mint, token program, the liquidator's account and the reserve's vault. Each account once.
 pub fn close_out_accounts(svm: &LiteSVM, liquidator: &Pubkey, authority: &Pubkey, mints: &[Pubkey]) -> Vec<AccountMeta> {
     let (margin_key, _) = margin_pda(authority);
     let margin = fetch_margin(svm, authority);
@@ -1174,6 +1181,11 @@ pub fn close_out_accounts(svm: &LiteSVM, liquidator: &Pubkey, authority: &Pubkey
         add(AccountMeta::new(get_associated_token_address_with_program_id(liquidator, &mint, &asset.token_program), false));
         add(AccountMeta::new(fetch_reserve(svm, &mint).liquidity_vault, false));
     }
+    for nft_mint in margin.positions() {
+        add(AccountMeta::new_readonly(nft_mint, false));
+        add(AccountMeta::new_readonly(TOKEN_2022, false));
+        add(AccountMeta::new(clmm::nft_account(liquidator, &nft_mint), false));
+    }
     metas
 }
 
@@ -1191,6 +1203,7 @@ pub fn close_out_ixs(svm: &LiteSVM, liquidator: &Pubkey, authority: &Pubkey, min
             ixs.push(ix_create_vault(liquidator, liquidator, mint, &asset.token_program));
         }
     }
+    ixs.extend(fetch_margin(svm, authority).positions().map(|nft_mint| ix_create_vault(liquidator, liquidator, &nft_mint, &TOKEN_2022)));
     ixs.push(ix_public_liquidate(liquidator, &margin, &groups, &settlement, oracles));
     ixs
 }
@@ -1348,6 +1361,7 @@ fn groups_where(
             groups.extend(debt_group_metas(&mint, &margin_key));
         }
     }
+    groups.extend(margin.positions().map(|nft_mint| AccountMeta::new_readonly(clmm::nft_account(&margin_key, &nft_mint), false)));
     (groups, tokens)
 }
 

@@ -107,7 +107,8 @@ impl Call {
     }
 }
 
-fn call(selector: &[u8], amounts: &[u64], accounts: &[(Pubkey, bool)]) -> Call {
+/// A selector, the words after it, and the accounts with whether each is written.
+pub fn call(selector: &[u8], amounts: &[u64], accounts: &[(Pubkey, bool)]) -> Call {
     let data = amounts.iter().fold(selector.to_vec(), |data, amount| [data.as_slice(), &amount.to_le_bytes()].concat());
     let accounts = accounts.iter().map(|(key, writable)| AccountMeta { pubkey: *key, is_signer: false, is_writable: *writable }).collect();
     Call { data, accounts }

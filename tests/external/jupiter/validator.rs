@@ -36,6 +36,7 @@ fn permit(margin: u16, received: u16, spent: u16) -> CallPermit {
         tokens_in: vec![received],
         tokens_out: vec![spent],
         max_spent: vec![1_000],
+        position_nft: None,
     }
 }
 

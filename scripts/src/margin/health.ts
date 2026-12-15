@@ -5,7 +5,7 @@
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { fetchAccount, liveDebt } from "../devnet/context";
-import { Book, ChainAsset, fetchMargin, heldPositions } from "../devnet/positions";
+import { Book, ChainAsset, fetchMargin, heldPositions, LiquidityPosition } from "../devnet/positions";
 import { coreConstant, loadIdl } from "../lib/chain";
 import { toBigInt } from "../lib/cli";
 import { borrowLineWad, healthLineWad, mulDivFloor, U128_MAX, USD_VALUE_DECIMALS, WAD } from "../lib/math";
@@ -13,15 +13,22 @@ import { oracleSegment } from "../lib/oracle";
 import { protocolConfigPda } from "../lib/pda";
 
 const BPS = 10_000n;
+const POSITION_WEIGHT_BPS = Number(coreConstant("POSITION_WEIGHT_BPS"));
 /** `PriceChecks`: fresh and not paused, and every check a token must pass to count toward new risk. */
 const USABLE = 0b1_0001;
 const ALL_CHECKS = 0b1_0111;
 
-/** A token the margin holds, a pool's LP token among them, or one it owes. Values are in billionths of a dollar. */
+/**
+ * A token the margin holds, a pool's LP token among them, or one it owes; or a concentrated-liquidity position, by its
+ * NFT. Values are in billionths of a dollar.
+ */
 export interface Position {
   mint: PublicKey;
   decimals: number;
+  /** Base units of the token, or 1 for a position: its NFT. */
   amount: bigint;
+  /** For a concentrated-liquidity position: its pool and its price range. */
+  liquidity?: LiquidityPosition;
   isDebt: boolean;
   /** At the oracle's price: what a liquidation counts. */
   value: bigint;
@@ -145,29 +152,34 @@ export interface Balance {
 export interface Balances {
   authority: PublicKey;
   balances: Balance[];
+  /** Its concentrated-liquidity positions. */
+  liquidity: LiquidityPosition[];
   book: Book;
   oracles: PublicKey[];
 }
 
 /** What `margin` holds and owes now, interest included. */
 export async function fetchBalances(program: anchor.Program, margin: PublicKey): Promise<Balances> {
-  const [{ book, tokens, debts, vaults, oracles }, { authority }] = await Promise.all([heldPositions(program, margin), fetchMargin(program, margin)]);
+  const [{ book, tokens, debts, liquidity, vaults, oracles }, { authority }] = await Promise.all([heldPositions(program, margin), fetchMargin(program, margin)]);
   const accounts = await program.provider.connection.getMultipleAccountsInfo(vaults);
   const held = tokens.map((asset, i) => ({ asset, isDebt: false, amount: accounts[i] ? accounts[i].data.readBigUInt64LE(64) : 0n }));
   const owed = await Promise.all(debts.map(async (asset) => ({ asset, isDebt: true, amount: await liveDebt(program, margin, asset.mint) })));
-  return { authority, balances: [...held, ...owed], book, oracles };
+  return { authority, balances: [...held, ...owed], liquidity, book, oracles };
 }
 
 /** Prices balances as the program would, whether a margin has them yet or not. */
-export async function priceBalances(program: anchor.Program, { authority, balances, oracles }: Omit<Balances, "book">): Promise<Position[]> {
+export async function priceBalances(program: anchor.Program, { authority, balances, liquidity = [], oracles }: Omit<Balances, "book" | "liquidity"> & Partial<Pick<Balances, "liquidity">>): Promise<Position[]> {
   const holdings = balances.filter(({ amount }) => amount > 0n);
-  if (holdings.length === 0) return [];
-  const queries = holdings.map(({ asset, amount, isDebt }) => ({ asset: asset.mint, amount: new anchor.BN(amount.toString()), liability: isDebt }));
+  if (holdings.length + liquidity.length === 0) return [];
+  const queries = [
+    ...holdings.map(({ asset, amount, isDebt }) => ({ asset: asset.mint, amount: new anchor.BN(amount.toString()), liability: isDebt })),
+    ...liquidity.map(({ nftMint }) => ({ asset: nftMint, amount: new anchor.BN(1), liability: false })),
+  ];
   const [answers, configs] = await Promise.all([
     askOracle(program, authority, queries, oracles),
     Promise.all(holdings.map(({ asset }) => fetchAccount(program, "assetConfig", asset.assetConfig))),
   ]);
-  return holdings.map(({ asset, amount, isDebt }, i) => {
+  const tokens = holdings.map(({ asset, amount, isDebt }, i): Position => {
     const cap = toBigInt(configs[i].maxCollateralPerMargin);
     const { value, borrowValue, checks } = answers[i];
     return {
@@ -182,6 +194,17 @@ export async function priceBalances(program: anchor.Program, { authority, balanc
       checks,
     };
   });
+  const positions = liquidity.map((range, i): Position => ({
+    mint: range.nftMint,
+    decimals: 0,
+    amount: 1n,
+    liquidity: range,
+    isDebt: false,
+    weightBps: POSITION_WEIGHT_BPS,
+    isCollateral: true,
+    ...answers[holdings.length + i],
+  }));
+  return [...tokens, ...positions];
 }
 
 /** Everything `margin` holds and owes, priced now, interest included. */

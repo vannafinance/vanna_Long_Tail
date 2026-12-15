@@ -64,6 +64,9 @@ export const DEX_PROGRAMS: readonly DexProgram[] = [
   dex("clmm", "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", CLMM_PROGRAM_ID),
 ];
 
+/** Raydium's concentrated-liquidity program. */
+export const CLMM = DEX_PROGRAMS.find(({ poolType }) => poolType === "clmm")!.program;
+
 /** Throws when a program ID above differs from the one Raydium's SDK would call. */
 export function checkProgramIds(programs: readonly DexProgram[] = DEX_PROGRAMS): void {
   for (const { poolType, program, sdkProgram } of programs) {

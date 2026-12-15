@@ -90,6 +90,16 @@ export interface PoolSpec {
   seedSupply?: string;
 }
 
+/**
+ * A Raydium CLMM pool the CLI and an app offer for positions. The programs need no list: they count a position in any pool
+ * of two allowed tokens, at those tokens' own prices.
+ */
+export interface ClmmPoolSpec {
+  pool: string;
+  /** The assets of this config the pool holds, in its own order. */
+  tokens: [string, string];
+}
+
 export interface NetworkConfig {
   rpc: string;
   fork: boolean;
@@ -131,6 +141,7 @@ export interface NetworkConfig {
   };
   assets: Record<string, AssetSpec>;
   pools: Record<string, PoolSpec>;
+  clmmPools: Record<string, ClmmPoolSpec>;
   integrations: string[];
 }
 

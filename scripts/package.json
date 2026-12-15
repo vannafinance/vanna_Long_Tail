@@ -15,13 +15,14 @@
     "build": "npm run typecheck",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "test:mainnet": "tsx --test src/swap/mainnet.live.ts",
-    "test:fork": "tsx --test --test-concurrency=1 src/fork/fork.live.ts src/fork/lp.live.ts src/fork/e2e.live.ts",
+    "test:fork": "tsx --test --test-concurrency=1 src/fork/fork.live.ts src/fork/lp.live.ts src/fork/clmm.live.ts src/fork/e2e.live.ts",
     "test:e2e": "tsx --test src/fork/e2e.live.ts",
     "keeper": "tsx src/keeper/index.ts",
     "check-solana": "tsx src/tools/check-solana.ts",
     "find-pools": "tsx src/tools/find-top-pools.ts",
     "dump-pool-fixtures": "tsx src/tools/dump-pool-fixtures.ts",
-    "dump-lp-fixtures": "tsx src/tools/dump-lp-fixtures.ts"
+    "dump-lp-fixtures": "tsx src/tools/dump-lp-fixtures.ts",
+    "dump-clmm-fixtures": "tsx src/tools/dump-clmm-fixtures.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",

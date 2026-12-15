@@ -36,6 +36,8 @@ export function integrationPda(programId: PublicKey): [PublicKey, number] {
   return PublicKey.findProgramAddressSync([enc("integration"), programId.toBuffer()], PROGRAM_ID);
 }
 
+/** The settings of a concentrated-liquidity pool whose positions count as collateral. */
+
 export function programDataPda(): PublicKey {
   const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
   return PublicKey.findProgramAddressSync([PROGRAM_ID.toBuffer()], loader)[0];

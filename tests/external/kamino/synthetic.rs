@@ -87,10 +87,16 @@ fn pricing(error: OracleError) -> u32 {
     error.into()
 }
 
+/// The SPL Token program's code: in the account its program account names, after 45 bytes of the loader's own.
+fn token_program_elf(svm: &LiteSVM) -> Vec<u8> {
+    let program = svm.get_account(&anchor_spl::token::ID).expect("SPL Token program");
+    let code = Pubkey::new_from_array(program.data[4..36].try_into().unwrap());
+    svm.get_account(&code).expect("SPL Token's code").data[45..].to_vec()
+}
+
 fn setup() -> Env {
     let mut svm = setup_svm();
-    let token_program = svm.get_account(&anchor_spl::token::ID).expect("SPL Token program");
-    svm.add_program(stand_in_program(), &token_program.data).expect("stand-in at klend's address");
+    svm.add_program(stand_in_program(), &token_program_elf(&svm)).expect("stand-in at klend's address");
     let admin = funded_keypair(&mut svm);
     let treasury = Pubkey::new_unique();
     set_upgrade_authority(&mut svm, &admin.pubkey());

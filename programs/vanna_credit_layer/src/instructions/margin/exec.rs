@@ -1,17 +1,22 @@
 //! The one way a margin reaches an outside program: a swap, a farm deposit and a pool's liquidity are all one
-//! `margin_execute`. The program must be a registered integration, its
-//! validator says which of the margin's vaults the call may pay into and spend from, and the margin's health is checked
-//! after it. Adding liquidity is then two tokens out and the pool's LP token in; taking it out is the reverse.
+//! `margin_execute`. The program must be a registered integration, its validator says which of the margin's vaults the call
+//! may pay into and spend from, and the margin's health is checked after it. Adding liquidity is then two tokens out and the pool's LP token in; taking it out is the reverse.
+//!
+//! In a concentrated-liquidity pool the position is an NFT instead. The owner opens it empty, with the NFT going to the
+//! margin, and the margin puts liquidity in here. The permit names the NFT's account, and the margin lists the position
+//! until it is closed.
 use crate::constants::*;
 use crate::errors::VannaError;
 use crate::events::*;
 use crate::interface::{review, AgentAccounts, CallContext, CallPermit, PriceChecks};
 use crate::positions::{
-    collect_holdings, refresh_token_amounts, split_positions, token_amount, PositionList, Tokens, COLLATERAL_GROUP_LEN,
+    collect_holdings, counted_amount, read_token_account, refresh_token_amounts, split_positions, token_amount, PositionList,
+    Tokens, COLLATERAL_GROUP_LEN,
 };
 use crate::state::integration::Integration;
 use crate::state::margin_account::MarginAccount;
 use crate::state::protocol_config::{assert_protocol_action_allowed, ProtocolAction, ProtocolConfig};
+use crate::token::verify_associated_token_account;
 use crate::valuation::{agents_of, value_holdings, HealthSnapshot, Holding};
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::{
@@ -56,8 +61,9 @@ struct TokenUse<'info> {
 }
 
 /// Makes one call to a registered program as the margin. Remaining accounts, in order: the `call_account_count`
-/// accounts of the call, the margin's positions (`tokens` token groups, then every debt), and the oracle with the
-/// accounts it reads. `data` is the program's own instruction, and any least amount out is the one it carries.
+/// accounts of the call, the margin's positions (`tokens` token groups, then every debt, then the NFT account of every
+/// liquidity position), and the oracle with the accounts it reads. `data` is the program's own instruction, and any least
+/// amount out is the one it carries.
 #[access_control(assert_protocol_action_allowed(&ctx.accounts.protocol_config, ProtocolAction::ExternalCall))]
 pub fn margin_execute<'info>(
     ctx: Context<'info, MarginExecute<'info>>,
@@ -74,12 +80,6 @@ pub fn margin_execute<'info>(
     let authority_key = accounts.authority.key();
 
     let (call, rest) = split_at(ctx.remaining_accounts, call_account_count.into(), VannaError::InvalidCallAccounts)?;
-    let list = PositionList::all(Tokens::of(tokens));
-    let (groups, agent_accounts) = split_positions(rest, margin, protocol, list)?;
-    let clock = Clock::get()?;
-    let mut holdings = collect_holdings(margin, protocol, groups, ctx.program_id, &clock, list)?;
-    let agents = AgentAccounts::parse(agent_accounts, &agents_of(&holdings))?;
-
     // What the call is allowed to do.
     let context = CallContext {
         target_program: accounts.target_program.key(),
@@ -89,6 +89,15 @@ pub fn margin_execute<'info>(
         authority: authority_key,
     };
     let permit = review(&accounts.validator, &context)?;
+    let position = named_position(&permit, call, &margin_key)?;
+
+    // What the margin holds and owes before it.
+    let list = PositionList::all(Tokens::of(tokens));
+    let (groups, agent_accounts) = split_positions(rest, margin, protocol, list)?;
+    let clock = Clock::get()?;
+    let mut holdings = collect_holdings(margin, protocol, groups, ctx.program_id, &clock, list)?;
+    let agents = AgentAccounts::parse(agent_accounts, &agents_of(&holdings))?;
+
     // A disabled integration refuses every call that may spend from the margin (a swap, a deposit, a withdrawal
     // that hands back a receipt); only calls that spend nothing still go through.
     let enabled = accounts.integration.enabled;
@@ -98,8 +107,9 @@ pub fn margin_execute<'info>(
     let tokens_in = resolve_tokens(&permit.tokens_in, call, token_groups, &holdings, &margin_key)?;
     let tokens_out = resolve_tokens(&permit.tokens_out, call, token_groups, &holdings, &margin_key)?;
     check_spend_limits(&permit, &tokens_in, &tokens_out)?;
-    let vaults: Vec<Pubkey> = tokens_in.iter().chain(&tokens_out).map(|token| token.vault.key()).collect();
-    guard_accounts(call, &margin_key, &authority_key, &vaults)?;
+    let mut named: Vec<Pubkey> = tokens_in.iter().chain(&tokens_out).map(|token| token.vault.key()).collect();
+    named.extend(position.map(|(_, nft_account)| nft_account.key()));
+    guard_accounts(call, &margin_key, &authority_key, &named)?;
 
     let margin_seeds = margin.seeds();
     invoke_as(&accounts.target_program, call, context.data, &margin_key, &[&margin_seeds[..]])?;
@@ -112,9 +122,23 @@ pub fn margin_execute<'info>(
     for index in added.iter().copied().filter(|index| limit.is_allowed(*index)) {
         held.hold(index)?;
     }
-    let held_before: Vec<u64> = holdings.iter().map(Holding::held).collect();
+    let held_before: Vec<u64> = holdings.iter().take_while(|h| h.is_token()).map(Holding::held).collect();
     let observed = refresh_token_amounts(&mut holdings, groups, &held)?;
+    // The position it used is held from now on too, until a call closes it.
+    let position = match position {
+        Some((nft_mint, nft_account)) => Some((nft_mint, counted_amount(nft_account)?)),
+        None => None,
+    };
+    if let Some((nft_mint, amount)) = position {
+        match holdings.iter_mut().find(|holding| holding.is_position && holding.query.asset == nft_mint) {
+            Some(listed) => listed.set_amount(amount),
+            None => holdings.push(Holding::position(nft_mint, amount)),
+        }
+    }
     let health = check_health(&mut holdings, held_before, &agents, protocol)?;
+    if let Some((nft_mint, amount)) = position {
+        ctx.accounts.margin_account.track_position(nft_mint, amount > 0, &limit)?;
+    }
     ctx.accounts.margin_account.commit_held_tokens(held, &limit, &added, &observed)?;
 
     let event_sequence = ctx.accounts.margin_account.next_event_sequence()?;
@@ -132,12 +156,13 @@ pub fn margin_execute<'info>(
 }
 
 /// A call must leave the margin at the borrow line. One that cannot may still go through when it costs the margin
-/// nothing, so that an owner whose health slipped under the line can take liquidity out of a pool and repay: what the
-/// margin held before the call, at the same prices, must not have been worth more, and the margin must be over the
-/// liquidation line, where no liquidator is waiting on the tokens it holds.
+/// nothing, so that an owner whose health slipped under the line can take liquidity out of a pool and repay: the tokens the
+/// margin held before the call (`tokens_before`), at the same prices, must not have been worth more, and the margin must be
+/// over the liquidation line, where no liquidator is waiting on the tokens it holds. A liquidity position is counted as the
+/// call left it both times: a call that takes liquidity out pays the margin at least what the position counted for.
 fn check_health(
     holdings: &mut [Holding],
-    held_before: Vec<u64>,
+    tokens_before: Vec<u64>,
     agents: &AgentAccounts,
     protocol: &ProtocolConfig,
 ) -> Result<HealthSnapshot> {
@@ -147,7 +172,7 @@ fn check_health(
         return Ok(health);
     }
     if health.is_above(protocol.health_line_wad()) {
-        for (holding, amount) in holdings.iter_mut().zip(held_before) {
+        for (holding, amount) in holdings.iter_mut().zip(tokens_before) {
             holding.set_amount(amount);
         }
         let before = value_holdings(holdings, agents)?.exec_health()?;
@@ -213,6 +238,23 @@ fn check_vaults<'info>(
     Ok((received, spent))
 }
 
+/// The liquidity position a permit names: its NFT's mint, and the margin's token account for it, checked before the call. It
+/// holds exactly one, so a vault of some other token cannot pass for it and escape its spend limit.
+fn named_position<'info>(
+    permit: &CallPermit,
+    call: &'info [AccountInfo<'info>],
+    margin: &Pubkey,
+) -> Result<Option<(Pubkey, &'info AccountInfo<'info>)>> {
+    let Some(index) = permit.position_nft else {
+        return Ok(None);
+    };
+    let account = call.get(usize::from(index)).ok_or(VannaError::InvalidCallAccounts)?;
+    let nft = read_token_account(account)?.ok_or(VannaError::InvalidCallAccounts)?;
+    require!(nft.amount == 1, VannaError::InvalidCallAccounts);
+    verify_associated_token_account(account.key, margin, &nft.mint, &anchor_spl::token_2022::ID)?;
+    Ok(Some((nft.mint, account)))
+}
+
 fn check_bindings(permit: &CallPermit, call: &[AccountInfo], margin: &Pubkey) -> Result<()> {
     for index in &permit.margin_indexes {
         let account = call.get(usize::from(*index)).ok_or(VannaError::InvalidCallAccounts)?;
@@ -253,14 +295,15 @@ fn resolve_tokens<'info>(
     Ok(tokens)
 }
 
-fn guard_accounts(cpi: &[AccountInfo], margin: &Pubkey, authority: &Pubkey, vaults: &[Pubkey]) -> Result<()> {
+/// No account of the call may be the owner, Vanna itself, or a token account of the margin's that the permit did not name.
+fn guard_accounts(cpi: &[AccountInfo], margin: &Pubkey, authority: &Pubkey, named: &[Pubkey]) -> Result<()> {
     for account in cpi {
         let key = account.key();
         require!(key != crate::ID && key != *authority, VannaError::InvalidCallAccounts);
         if *account.owner == crate::ID {
             require_keys_eq!(key, *margin, VannaError::InvalidCallAccounts);
         }
-        if !vaults.contains(&key) {
+        if !named.contains(&key) {
             require!(!is_token_account_of(account, margin), VannaError::InvalidCallAccounts);
         }
     }

@@ -1,8 +1,10 @@
 /**
  * Checks a network config before anything is sent: the two lines and the token limit within the program's bounds, every LP token's
- * settings, the worst-case liquidation within the network's account limit, and every Pyth account the config reads live.
+ * settings, every token's weight next to a position's, the worst-case liquidation within the network's account limit, and every Pyth account the config reads live.
  */
+import { TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { ComputeBudgetProgram, Keypair, PublicKey } from "@solana/web3.js";
+import { nftAccountOf, personalPositionPda } from "../devnet/positions";
 import { chainTime, PUBLISH_TIME_OFFSET, pythFeedAccount } from "../lib/chain";
 import { ata } from "../lib/cli";
 import { AssetSpec, NetworkConfig, pythSpecOf, tokenProgramOf } from "../lib/config";
@@ -12,10 +14,12 @@ import {
   DEFAULT_BORROW_LINE_BPS,
   DEFAULT_MAX_LEVERAGE_BPS,
   MAX_ASSETS,
+  MAX_POSITIONS,
   MAX_HEALTH_LINE_BPS,
   MAX_MAX_LEVERAGE_BPS,
   MAX_TOTAL_POSITIONS,
   MIN_HEALTH_LINE_BPS,
+  POSITION_WEIGHT_BPS,
 } from "./context";
 import { lpTokens, oracleOf } from "./sources";
 
@@ -122,7 +126,8 @@ function worstUnion(base: string[], tokens: string[][], held: number, debts: str
  * per debt its asset config, reserve and debt position, and to repay it its mint, token program, the liquidator's account
  * and the reserve's vault; and the oracle program, its price book and every account each position's price reads (a
  * CoinGecko feed, a Pyth feed, a Kamino reserve with its token's price, or an LP token's pool with its vaults and its
- * two tokens' prices).
+ * two tokens' prices). A liquidity position takes one of the held tokens' places: the margin's and the liquidator's accounts
+ * for its NFT, the NFT's mint and token program, the position, the pool and its two tokens' prices.
  */
 export function worstLiquidationAccounts(cfg: NetworkConfig): number {
   const margin = Keypair.generate().publicKey;
@@ -156,7 +161,17 @@ export function worstLiquidationAccounts(cfg: NetworkConfig): number {
     });
   // A margin lists only the tokens it holds, at most `maxTokensPerMargin`: the worst of them. A debt may be in a token
   // the margin no longer holds.
-  return worstUnion(base, tokens, Math.min(maxTokensPerMargin(cfg), tokens.length), debts, Math.min(cfg.protocol.maxDebtsPerMargin, debts.length));
+  const worstWith = (positions: string[][]) => {
+    const held = Math.min(maxTokensPerMargin(cfg) - positions.length, tokens.length);
+    return worstUnion([...base, ...positions.flat()], tokens, held, debts, Math.min(cfg.protocol.maxDebtsPerMargin, debts.length));
+  };
+  const positions = Object.values(cfg.clmmPools).map(({ pool: address, tokens: pair }) => {
+    const [pool, nftMint] = [new PublicKey(address), Keypair.generate().publicKey];
+    const own = [nftMint, personalPositionPda(nftMint), nftAccountOf(margin, nftMint), nftAccountOf(liquidator, nftMint), TOKEN_2022_PROGRAM_ID];
+    return keys([...own, pool, ...pair.flatMap((name) => oracleOf(cfg, cfg.assets[name]).accounts)]);
+  });
+  const most = Math.min(MAX_POSITIONS, maxTokensPerMargin(cfg), positions.length);
+  return Math.max(...Array.from({ length: most + 1 }, (_, count) => [...combinations(positions, count)].map(worstWith)).flat());
 }
 
 /** Every LP token: its pool's program is one margins may call, and it weighs no more than either of its two tokens. */
@@ -170,12 +185,29 @@ export function checkLpTokens(cfg: NetworkConfig): void {
   }
 }
 
+/**
+ * Concentrated liquidity: Raydium's CLMM program is one margins may call, the config's pools are of collateral tokens, and no
+ * token weighs less than a position. A position in any pool of two collateral tokens counts at the program's one weight, so a
+ * lighter token would count for more inside a position than on its own.
+ */
+export function checkClmmPools(cfg: NetworkConfig): void {
+  if (Object.keys(cfg.clmmPools).length > 0 && !cfg.integrations.includes("raydium-clmm")) throw new Error("clmmPools: raydium-clmm is not an integration of this network, so no margin could hold a position");
+  for (const [name, { tokens }] of Object.entries(cfg.clmmPools)) {
+    if (!tokens.every((token) => cfg.assets[token]?.collateral)) throw new Error(`${name}: ${tokens.join(" and ")} must both be collateral in this config`);
+  }
+  if (!cfg.integrations.includes("raydium-clmm")) return;
+  for (const [symbol, { collateral, weightBps = 10_000 }] of Object.entries(cfg.assets)) {
+    if (collateral && weightBps < POSITION_WEIGHT_BPS) throw new Error(`${symbol}: weightBps ${weightBps} is under ${POSITION_WEIGHT_BPS}, what the program counts a liquidity position at`);
+  }
+}
+
 /** Refuses a config the program or the network cannot run (`--force` accepts a liquidation over the account limit). */
 export function checkLimits(cfg: NetworkConfig, force: boolean): void {
   const p = cfg.protocol;
   lines(cfg);
   maxLeverageBps(cfg);
   checkLpTokens(cfg);
+  checkClmmPools(cfg);
   const tokens = Object.values(cfg.assets).filter((a) => a.collateral).length;
   const worst = worstLiquidationAccounts(cfg);
   console.log(`collateral tokens ${tokens} (${p.maxTokensPerMargin} held at once), debts ${p.maxDebtsPerMargin}: worst-case liquidation ≈ ${worst} accounts of ${cfg.accountLimit}`);

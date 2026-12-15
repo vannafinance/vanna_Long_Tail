@@ -2,7 +2,8 @@
 //!
 //! A margin is a PDA that owns its token vaults and its debts, and signs the calls it makes to outside programs. Every
 //! such call (a swap, a farm, a pool's liquidity) goes through `margin_execute`, and whatever it brings back is a token
-//! in a vault: a pool's LP token counts in the health factor like any other, at its oracle price. Two other programs
+//! in a vault: a pool's LP token counts in the health factor like any other, at its oracle price. A position in a
+//! concentrated-liquidity pool is an NFT, a token too, and counts the same way. Two other programs
 //! answer for what the core does not know: an oracle prices what a margin holds and owes (`vanna_oracle`), and a
 //! validator says which outside calls it may make (`vanna_validator`). `interface` is what they agree on.
 //!

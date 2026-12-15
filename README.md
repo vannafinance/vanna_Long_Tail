@@ -1,6 +1,6 @@
 # Vanna on Solana: margin for tokenized stocks and long-tail tokens
 
-Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into tokenized gold and stocks (GLDx, SPYx, QQQx, CRCLx) and JUP, or add it to Raydium pools, without the tokens leaving the account. Every token is valued with CoinGecko prices.
+Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into tokenized gold and stocks (GLDx, SPYx, QQQx, CRCLx) and JUP, or provide liquidity with it on Raydium, without the tokens leaving the account. Every token is valued with CoinGecko prices.
 
 Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinGecko API hackathon on Solana, in the Trading & Financial Markets track. Powered by [CoinGecko API](https://www.coingecko.com/en/api/).
 
@@ -9,6 +9,7 @@ Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinG
 - [Prices](#prices): the CoinGecko keeper and the checks on each price
 - [Swaps](#swaps): venues, routing, slippage
 - [Leveraged LP](#leveraged-lp): pools, how LP tokens are priced, opening and closing
+- [Concentrated liquidity](#concentrated-liquidity): price ranges in the xStocks' pools, held by their NFTs
 - [Liquidation](#liquidation)
 - [How CoinGecko API is used](#how-coingecko-api-is-used)
 - [How Solana is used](#how-solana-is-used)
@@ -28,6 +29,7 @@ New since 1 December:
 | **Margin for tokenized stocks and long-tail tokens.** GLDx, SPYx, QQQx, CRCLx and JUP as collateral, with a 3x limit and a health factor floor of 1.45 | [valuation.rs](programs/vanna_credit_layer/src/valuation.rs), [fork.json](scripts/config/fork.json) |
 | **Swaps on Raydium**, and a router that compares Jupiter, Titan and Raydium | [scripts/src/swap](scripts/src/swap) |
 | **Leveraged LP.** Raydium LP tokens as collateral, priced on-chain from CoinGecko prices, with calls to preview, open and close a position | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [lp.ts](scripts/src/margin/lp.ts) |
+| **Concentrated liquidity as collateral.** A margin holds Raydium CLMM positions in the xStocks' pools by their NFTs, each valued on-chain from CoinGecko prices | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [clmm.ts](scripts/src/margin/clmm.ts) |
 | **Pool discovery** with CoinGecko's pool data, checked on-chain | [find-top-pools.ts](scripts/src/tools/find-top-pools.ts) |
 
 The project runs on a local fork of mainnet ([how to run it](#run-it-on-a-local-fork)). It is not deployed to mainnet, and the new code has not been audited.
@@ -47,6 +49,7 @@ The project runs on a local fork of mainnet ([how to run it](#run-it-on-a-local-
 | CRCLx (Circle) | – | Yes, at 85% of its value | – |
 | JUP | – | Yes | – |
 | The LP token of Raydium's SOL/USDC pool | – | Yes, [from the pool only](#leveraged-lp) | – |
+| A position in a Raydium CLMM pool of two of these tokens | – | Yes, at 85% of its value, [opened in the account](#concentrated-liquidity) | – |
 
 Tokens are always identified by mint address, never by symbol. The list is in [scripts/src/config/solana.ts](scripts/src/config/solana.ts).
 
@@ -108,7 +111,7 @@ The xStocks have no Pyth feed that is kept up to date on-chain, so they use a po
 
 A stablecoin off its peg is not held at the edge of its band. If USDT falls to $0.85 on both CoinGecko and Pyth, nobody can borrow against it, and a liquidation counts it at $0.85.
 
-LP tokens have no CoinGecko price. The oracle works theirs out on-chain from the prices of the pool's two tokens ([How an LP token is priced](#how-an-lp-token-is-priced)).
+LP tokens and concentrated-liquidity positions have no CoinGecko price. The oracle works theirs out on-chain from the prices of the pool's two tokens ([LP tokens](#how-an-lp-token-is-priced), [positions](#how-a-position-is-priced)).
 
 ## Swaps
 
@@ -156,7 +159,7 @@ CoinGecko suggests the pools and the chain decides. A pool is kept only if one o
 
 ## Leveraged LP
 
-A margin account can put its tokens, borrowed ones included, into a Raydium pool. The pool pays out LP tokens, and they sit in the account like any other token: they have a price, count in the health factor, and can be liquidated. No separate LP instruction or position record exists.
+A margin account can put its tokens, borrowed ones included, into a Raydium pool. The pool pays out LP tokens, and they sit in the account like any other token: they have a price, count in the health factor, and can be liquidated. No separate LP instruction exists.
 
 ### Pools
 
@@ -166,7 +169,7 @@ A margin account can put its tokens, borrowed ones included, into a Raydium pool
 
 The limit is a fixed number of LP tokens, so its dollar value moves with the price. Tokens above it stay in the account but back no borrowing. There is no limit on all accounts together.
 
-**Raydium CLMM pools are for swaps only.** Liquidity there is a position account, not a token with a price, so the validator refuses to add any. The xStocks and JUP have only CLMM pools of any size on Raydium, so they have no leveraged LP.
+The xStocks have only CLMM pools of any size on Raydium. Liquidity there is an NFT with its own price range, not an LP token: see [Concentrated liquidity](#concentrated-liquidity). JUP's CLMM pool is for swaps only.
 
 ### Add a pool
 
@@ -221,11 +224,52 @@ Each swap and each deposit keeps its own minimum, so an open leaves a few dollar
 
 Before lowering the weight of a token or taking it off the collateral list, lower the weight of its LP tokens first.
 
+## Concentrated liquidity
+
+In a Raydium CLMM pool each provider picks a price range, and the position is an NFT. A margin account can hold up to three of them, and they back its loans like a token.
+
+To the core program a position is a token like any other: the account holds one or none of its NFT, and the oracle says what that NFT is worth. Only the oracle and the validator know anything about Raydium, each in its one `raydium.rs`.
+
+| Pools the scripts offer | Tick spacing |
+|---|---|
+| GLDx, SPYx, QQQx and CRCLx, each against USDC | 10 |
+| The same four, each against SOL | 60 |
+
+Their addresses are under `clmmPools` in [scripts/config/fork.json](scripts/config/fork.json). The programs keep no list of pools. They accept a position in any Raydium CLMM pool of two allowed tokens, which is safe because the pool's own price never counts. JUP's pool is not offered, because it has paid rewards besides its fees, which a margin cannot collect.
+
+Every position counts at 85% of its value in the health factor. That weight is a constant of the core program, so the deploy refuses a token that weighs less. There is no switch for a single pool: disabling Raydium's CLMM integration stops new liquidity in all of them, and taking liquidity out still works.
+
+### How a position works
+
+1. **Open.** The owner's wallet opens an empty position on Raydium, and its NFT goes straight to the margin account. Raydium has the signer pay for the new accounts, which a program-derived address cannot do, so this one step is outside `margin_execute`. It moves none of the margin's tokens.
+2. **Add.** `margin_execute` puts the margin's tokens in, and from then on the account lists the position. Both steps go in one transaction when it fits.
+3. **Remove or collect.** `margin_execute` takes liquidity out, with the fees it has earned. The same call with no liquidity collects only the fees.
+4. **Close.** Once empty, the position is closed and no longer listed.
+
+The validator allows these calls and no others, and only for a position whose NFT the margin holds. Both tokens a call pays in or out must be allowed ones, in the margin's own vaults. An NFT that someone else sends to the account counts for nothing. A listed position must be part of every borrow, withdrawal, swap and liquidation, so an owner cannot hide one, and it takes one of the account's five places for tokens.
+
+In [scripts/src/margin/clmm.ts](scripts/src/margin/clmm.ts) these are `open`, `add`, `remove` and `collect`, with `positions` to list what an account holds, its price range and the fees waiting. Slippage here is how far the pool's price may move, and both limits are worked out at that price.
+
+### How a position is priced
+
+```
+s     = √(price A ÷ price B), kept between the two ends of the range
+value = L × (1/s − 1/s_upper) × price A + L × (s − s_lower) × price B
+```
+
+`L` is the position's liquidity. The prices are the CoinGecko feeds, and the pool's own price is never read. Pushing the pool changes which of the two tokens a position holds, not what it counts for. On a fork, a $30,000 swap that moved the GLDx/USDC pool by 1.9% left the value of a position there unchanged. The result is also the least the position can be worth at these two prices, whatever the pool's price is. Fees count once they are collected.
+
+### Risks of a price range
+
+- **Out of range it earns nothing.** Under the range all of it is the pool's first token, and over the range all of it is the second.
+- **A narrow range loses more than a wide one** when the price leaves it, so it brings a leveraged account to liquidation sooner.
+- **The health factor sees 85% of it.** Moving borrowed USDC, which counts in full, into a position lowers the health factor. It must still be at 1.45 or above after that.
+
 ## Liquidation
 
-Anyone may liquidate an account whose health factor is at or below 1.10, with `public_liquidate`. The liquidator repays every debt in full and receives every token the account holds, LP tokens included. They redeem the LP tokens at Raydium themselves, so a liquidation never depends on a pool.
+Anyone may liquidate an account whose health factor is at or below 1.10, with `public_liquidate`. The liquidator repays every debt in full and receives every token the account holds, LP tokens included, and the NFT of every concentrated-liquidity position. They redeem both at Raydium themselves, so a liquidation never depends on a pool.
 
-An account may hold at most five different tokens and two debts. A transaction can hold 64 accounts, and with five tokens a liquidation needs 52 of them at most. The liquidator's own token accounts must exist beforehand: [scripts/src/margin/liquidate.ts](scripts/src/margin/liquidate.ts) opens the missing ones in a transaction of their own.
+An account may hold at most five different tokens, positions included, and two debts. A transaction can hold 64 accounts, and a liquidation needs 55 of them at most. The liquidator's own token accounts must exist beforehand: [scripts/src/margin/liquidate.ts](scripts/src/margin/liquidate.ts) opens the missing ones in a transaction of their own.
 
 No liquidation bot is included. Someone has to run one before launch.
 
@@ -238,7 +282,7 @@ No liquidation bot is included. Someone has to run one before launch.
 | A token with no on-chain price at the moment | `/simple/token_price/solana` | When the first call leaves a token out |
 | Pool discovery | `/onchain/networks/solana/tokens/{mint}/pools` | When `npm run find-pools` runs |
 
-These prices decide how much an account may borrow, what its LP tokens are worth, and when it can be liquidated. The LP price uses them for both of a pool's tokens. The client is [scripts/src/lib/coingecko.ts](scripts/src/lib/coingecko.ts).
+These prices decide how much an account may borrow, what its LP tokens and positions are worth, and when it can be liquidated. Both of those use them for each of a pool's two tokens. The client is [scripts/src/lib/coingecko.ts](scripts/src/lib/coingecko.ts).
 
 The API key stays on the server, in a git-ignored `.env`. It is not in any client code. Without a key, the tools on a local fork fall back to GeckoTerminal's public API, which serves the same on-chain data at a much lower rate limit. The keeper refuses to run on any other network without one.
 
@@ -260,13 +304,13 @@ Three Anchor programs:
 4. Recomputes the health factor with the prices above, and reverts under 1.45 unless the call lost no value.
 5. Emits `MarginExecuted` with what was spent and received.
 
-What each protocol may be asked to do is in the validator, with one file per protocol. [raydium.rs](programs/vanna_validator/src/raydium.rs) allows a swap, and for AMM v4 and CPMM pools a deposit and a withdrawal.
+What each protocol may be asked to do is in the validator, with one file per protocol. [raydium.rs](programs/vanna_validator/src/raydium.rs) allows a swap, a deposit and a withdrawal in each kind of pool, and closing an empty CLMM position.
 
 Solana's composability is what makes this work: collateral can be traded on Raydium or through two aggregators, or earn fees in a Raydium pool, while it secures a loan. Borrowing, swapping, adding liquidity and the health check happen in one atomic transaction.
 
 ## Run it on a local fork
 
-You need Rust, the Solana CLI 3.1.10, Anchor 1.1.2, Node 22 or later and [Surfpool](https://github.com/solana-foundation/surfpool) 1.10 or later. Surfpool 1.0 cannot load Jupiter's current program.
+You need Rust 1.97.1 or later, the Solana CLI 3.1.10, Anchor 1.1.2, Node 22 or later and [Surfpool](https://github.com/solana-foundation/surfpool) 1.10 or later. Surfpool 1.0 cannot load Jupiter's current program.
 
 ```sh
 anchor build --ignore-keys        # the fork uses the addresses in the source
@@ -296,6 +340,15 @@ npm run devnet -- open-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 3
 npm run devnet -- close-leveraged-lp --pool sol-usdc-lp
 ```
 
+A position in SPYx/USDC that reaches 10% each way, with SPYx and USDC already deposited:
+
+```sh
+npm run devnet -- open-position --pool spyx-usdc --amount-a 0.05 --amount-b 40 --range-pct 10
+npm run devnet -- list-positions
+npm run devnet -- collect-fees --nft <nft>
+npm run devnet -- remove-position --nft <nft> --bps 10000
+```
+
 `npm run devnet` with no command lists the rest. Scripts sign with `ANCHOR_WALLET`, or the Solana CLI's default keypair.
 
 ### Settings
@@ -310,7 +363,7 @@ npm run devnet -- close-leveraged-lp --pool sol-usdc-lp
 | `npm test` in `scripts/` | The router, keeper, health, preview and config logic, offline |
 | `npm run test:mainnet` in `scripts/` | Quote, build and simulate on mainnet for every venue and pool. Sends nothing |
 | `npm run test:e2e` in `scripts/` | Eleven end-to-end stories on a local fork, after the bootstrap above. About 7 minutes |
-| `npm run test:fork` in `scripts/` | Those eleven, and every venue, pool and limit one by one, on the same fork |
+| `npm run test:fork` in `scripts/` | Those eleven, and every venue, pool, position and limit one by one, on the same fork |
 
 The eleven stories are in [e2e.live.ts](scripts/src/fork/e2e.live.ts). Each opens its own margin account, and between them they use all four xStocks and JUP as collateral:
 
@@ -327,6 +380,6 @@ The eleven stories are in [e2e.live.ts](scripts/src/fork/e2e.live.ts). Each open
 | 10 | A SOL short with QQQx as collateral, liquidated after SOL rises | Jupiter |
 | 11 | Two loans, liquidity and a trade in one account, unwound until it is empty and closed | Both |
 
-The program tests use recorded mainnet accounts of older pools (BOME, WIF, POPCAT, RAY) to cover Raydium's AMM v4 and CPMM programs. Those tokens are not offered here.
+[clmm.live.ts](scripts/src/fork/clmm.live.ts) does the same for positions: each of the eight pools from opening to closing, the fees from other people's swaps, and a leveraged position through a 39% crash, until a liquidator takes its NFT and redeems it.
 
-Three of the program tests fail, all in `rent_and_lifecycle`. They open an account at an address that already holds SOL, which Anchor does with a newer System Program instruction, `CreateAccountAllowPrefund`. The test simulator, LiteSVM 0.10, does not have that instruction. Mainnet does.
+The program tests run Raydium's own programs on recorded mainnet accounts: the GLDx/USDC pool for CLMM, and older pools (BOME, WIF, POPCAT, RAY) for AMM v4 and CPMM. Those four tokens are not offered here.

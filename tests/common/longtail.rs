@@ -19,6 +19,8 @@ pub struct LongTail {
     pub mints: Vec<Pubkey>,
     /// The pools of those LP tokens.
     pub pools: Vec<Pubkey>,
+    /// What else the oracle reads in a suite with concentrated liquidity: another feed, the pool and its positions.
+    pub extra_oracles: Vec<Pubkey>,
 }
 
 /// Round prices: what a borrow or a swap does to health can be read off the amounts.
@@ -33,7 +35,11 @@ pub fn price_of_mint(mint: &Pubkey) -> u64 {
 }
 
 pub fn decimals(mint: &Pubkey) -> u32 {
-    if [SOL_MINT, POPCAT_MINT].contains(mint) { 9 } else { 6 }
+    match *mint {
+        SOL_MINT | POPCAT_MINT => 9,
+        GLDX_MINT => 8,
+        _ => 6,
+    }
 }
 
 /// `amount` whole tokens.
@@ -53,7 +59,7 @@ impl LongTail {
         load_pool_fixtures(&mut svm);
         load(&mut svm);
         let (admin, keeper) = (funded_keypair(&mut svm), funded_keypair(&mut svm));
-        let mut env = Self { svm, admin, keeper, mints: COLLATERAL.to_vec(), pools: Vec::new() };
+        let mut env = Self { svm, admin, keeper, mints: COLLATERAL.to_vec(), pools: Vec::new(), extra_oracles: Vec::new() };
         let a = env.admin.pubkey();
         set_upgrade_authority(&mut env.svm, &a);
         let init = ix_initialize_protocol_lines(&a, &Pubkey::new_unique(), &a, 20, 2, 8, LIMITS);
@@ -79,9 +85,9 @@ impl LongTail {
         env
     }
 
-    /// Through a lookup table once LP tokens are registered, as their many accounts need on mainnet.
+    /// Through a lookup table once there are pools, as their many accounts need on mainnet.
     pub fn send(&mut self, user: &Keypair, ixs: &[Instruction]) -> TransactionResult {
-        match self.pools.is_empty() {
+        match self.pools.is_empty() && self.extra_oracles.is_empty() {
             true => send(&mut self.svm, user, ixs, &[]),
             false => send_v0(&mut self.svm, user, ixs).0,
         }
@@ -163,7 +169,7 @@ impl LongTail {
     pub fn deposit(&mut self, user: &Keypair, mint: &Pubkey, amount: u64) -> TransactionResult {
         let u = user.pubkey();
         set_token_balance(&mut self.svm, &u, mint, amount);
-        let mut ix = ix_user_deposit_collateral(&u, &margin_pda(&u).0, mint, amount);
+        let mut ix = ix_user_deposit_collateral_with(&u, &margin_pda(&u).0, mint, &token_program_of(&self.svm, mint), amount);
         let margin = fetch_margin(&self.svm, &u);
         let index = fetch_asset_config(&self.svm, mint).asset_index;
         if margin.debt_count > 0 && !margin.held_tokens().holds(index) {
@@ -176,10 +182,11 @@ impl LongTail {
         COLLATERAL.iter().map(price_feed_pda).collect()
     }
 
-    /// The feeds, then what prices the LP tokens.
+    /// The feeds, then what prices the LP tokens and the positions.
     pub fn oracles(&self) -> Vec<Pubkey> {
         let mut accounts = self.feeds();
         accounts.extend(self.pools.iter().flat_map(|pool| lp::Pool::read(&self.svm, pool).priced_by()));
+        accounts.extend(&self.extra_oracles);
         accounts
     }
 
@@ -204,7 +211,8 @@ impl LongTail {
         let u = user.pubkey();
         set_token_balance(&mut self.svm, &u, mint, 0);
         let groups = self.health(&u, Some(mint), None);
-        let ix = ix_user_withdraw_collateral(&u, &margin_pda(&u).0, mint, amount, 0, &with_oracles(groups, &self.oracles()));
+        let program = token_program_of(&self.svm, mint);
+        let ix = ix_user_withdraw_collateral_with(&u, &margin_pda(&u).0, mint, &program, amount, 0, &with_oracles(groups, &self.oracles()));
         self.send(user, &[compute_budget(), ix])
     }
 
@@ -231,7 +239,7 @@ impl LongTail {
     }
 
     pub fn balance(&self, margin: &Pubkey, mint: &Pubkey) -> u64 {
-        let vault = margin_vault_ata(margin, mint);
+        let vault = ata_for(margin, mint, &token_program_of(&self.svm, mint));
         self.svm.get_account(&vault).map_or(0, |_| token_balance(&self.svm, &vault))
     }
 

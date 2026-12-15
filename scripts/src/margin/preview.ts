@@ -88,7 +88,12 @@ export function previewOf({ equityUsd, borrowedUsd, after, liquidity, limits, qu
   const mint = quote.mints[volatile];
   const now = depositWorth(quote.amounts, prices);
   const worthAt = (change: number) => depositWorth(quote.amounts, prices.map((price, side) => (side === volatile ? price * change : price)) as UnitPrices) / now;
-  const change = liquidationChange(after, limits, (position, by) => (position === liquidity ? worthAt(by) : position.mint.equals(mint) ? by : 1));
+  const change = liquidationChange(after, limits, (position, by) => {
+    if (position === liquidity) return worthAt(by);
+    // A price range of another pool with the same token: it never loses more than the token itself does.
+    if (position.liquidity?.mints.some((token) => token.equals(mint))) return Math.min(by, 1);
+    return position.mint.equals(mint) ? by : 1;
+  });
   const [halvedPct, doubledPct] = [0.5, 2].map((by) => impermanentLoss(quote.amounts, prices, volatile, by) * 100);
   const lpUsd = Number(liquidity.value) / 1e9;
   const [name, other] = symbols;

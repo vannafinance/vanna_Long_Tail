@@ -475,13 +475,14 @@ impl Reviewed {
 
 #[test]
 fn even_a_hostile_validator_cannot_get_past_the_cores_own_checks() {
-    let cases: [(u8, VannaError); 6] = [
+    let cases: [(u8, VannaError); 7] = [
         (100, VannaError::InvalidCallAccounts),
         (101, VannaError::InvalidAgentAnswer),
         (102, VannaError::InvalidAgentAnswer),
         (103, VannaError::InvalidAgentAnswer),
         (104, VannaError::InvalidCallAccounts),
         (105, VannaError::InvalidCallAccounts),
+        (108, VannaError::InvalidCallAccounts),
     ];
     for (action, error) in cases {
         let mut reviewed = lying_validator_setup(0);

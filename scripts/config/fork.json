@@ -20,5 +20,15 @@
     "usdt": {"rateCurve": {"linear": "0.02", "jump": "0.43", "multiplier": "3.5"}, "reserveFactorBps": 1500, "supplyCap": "5000000", "borrowCap": "4000000", "status": "active"},
     "wsol": {"rateCurve": {"linear": "0.02", "jump": "0.43", "multiplier": "3.5"}, "reserveFactorBps": 1500, "supplyCap": "30000", "borrowCap": "24000", "status": "active"}
   },
+  "clmmPools": {
+    "gldx-usdc": {"pool": "78ReVNMLGRWmjtf2HmBoHUe2pRcsctXTTbxJnbhchyze", "tokens": ["gldx", "usdc"]},
+    "gldx-sol": {"pool": "Es6rPCvXsAZvTqykotNp9G1fqfLX6cSnxmZK1aBzMfwK", "tokens": ["wsol", "gldx"]},
+    "spyx-usdc": {"pool": "6truu3rZuiB9rKQg4VYC3Dt3QwV7DgwGqXrYUcrvnDDE", "tokens": ["spyx", "usdc"]},
+    "spyx-sol": {"pool": "BS9uyGV6XmNnPkM4f3xgxCdQEaFv7RSKs6fwrpvYHxfL", "tokens": ["wsol", "spyx"]},
+    "qqqx-usdc": {"pool": "GMjGLWzvK75LPetrgAmdeXnvxc4fUuQPwJxeQqTDU1aG", "tokens": ["qqqx", "usdc"]},
+    "qqqx-sol": {"pool": "B6FEtQdwsq8Wuw4G52pW9WEWEA7ALGfyUgXDRKigDSHH", "tokens": ["wsol", "qqqx"]},
+    "crclx-usdc": {"pool": "GYqHjuDzTiw7i52Xv1qohDE6eJr6eSZpsrBVikGZyaFV", "tokens": ["crclx", "usdc"]},
+    "crclx-sol": {"pool": "EGxN7NHMGQLwJC89cbfT1VQtgeNRTnfpYbKh88QnMP1F", "tokens": ["wsol", "crclx"]}
+  },
   "integrations": ["jupiter", "titan", "raydium-amm-v4", "raydium-cpmm", "raydium-clmm"]
 }

@@ -23,8 +23,15 @@ pub const INTEGRATION_SEED: &[u8] = b"integration";
 /// Slots in the allow-list and in a margin's debt list: account sizes, so changing it means migrating accounts.
 /// (Anchor cannot put a `usize` in the IDL; it reads as the length of `ProtocolConfig.allowed_tokens`.)
 pub const MAX_ASSETS: usize = 24;
-/// The most positions one valuation lists (tokens and debts): one oracle call answers them all, and its return data
-/// (at most 1,024 bytes, 4 + 33 per answer) holds 30.
+/// The most concentrated-liquidity positions a margin may hold, each counted against its token limit too. An account
+/// size, like `MAX_ASSETS`: with more, a liquidation could need more accounts than a transaction holds.
+#[constant]
+pub const MAX_POSITIONS: u8 = 3;
+/// How much of a liquidity position's value counts in the health factor: 85%, no more than either of its tokens' weights.
+#[constant]
+pub const POSITION_WEIGHT_BPS: u16 = 8_500;
+/// The most positions one valuation lists (tokens, debts and liquidity positions): one oracle call answers them all, and
+/// its return data (at most 1,024 bytes, 4 + 33 per answer) holds 30.
 #[constant]
 pub const MAX_TOTAL_POSITIONS: u8 = 30;
 

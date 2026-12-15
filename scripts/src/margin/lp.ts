@@ -6,20 +6,20 @@
  * limits after each.
  */
 import * as anchor from "@coral-xyz/anchor";
-import { AddressLookupTableAccount, PublicKey, TransactionInstruction, TransactionMessage } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { tokenByMint, USDC, USDT, WSOL } from "../config/solana";
 import { fetchAccount } from "../devnet/context";
 import { ChainAsset, RemainingOptions } from "../devnet/positions";
 import { ata, tokenBalance } from "../lib/cli";
 import { assetConfigPda } from "../lib/pda";
 import { PoolVaults, readPool } from "../lib/pools";
-import { sendV0, SimulationFailed, withUnitLimit } from "../lib/send";
 import { AddQuote, Pair, RaydiumLp } from "../lp/raydium";
 import { DEFAULT_SLIPPAGE_BPS, Quote } from "../swap/types";
-import { lookupTables, MarginClient, MarginClientOptions, MAX_ACCOUNTS } from "./client";
+import { MarginClient, MarginClientOptions } from "./client";
 import { Balance, fetchBalances, fetchLimits, getHealth, Health, priceBalances } from "./health";
 import { borrowIx, executeIx, MarginRef, repayIx } from "./instructions";
 import { LeveragedLpPreview, previewOf, UnitPrices } from "./preview";
+import { runSteps, Sent, Step } from "./steps";
 
 const { BN } = anchor;
 type BN = anchor.BN;
@@ -59,22 +59,6 @@ export interface CloseLeveragedParams {
   slippageBps?: number;
 }
 
-/** One thing a flow does. Built again right before it is sent when the steps go one at a time. */
-interface Step {
-  name: string;
-  build(): Promise<Built>;
-}
-
-interface Built {
-  ixs: TransactionInstruction[];
-  tables?: PublicKey[];
-}
-
-export interface Sent {
-  /** The names of the steps in each transaction, and its signature. */
-  transactions: { steps: string[]; signature: string }[];
-}
-
 interface OpenPlan extends Omit<OpenLeveragedParams, "pool"> {
   pool: Pool;
   borrow: BN;
@@ -86,9 +70,6 @@ interface OpenPlan extends Omit<OpenLeveragedParams, "pool"> {
 const BPS = 10_000;
 /** What is left of a token is worth selling from here up: less would hardly pay for the transaction. */
 const MIN_SALE_USD = 0.1;
-/** What one transaction may weigh. */
-const MAX_BYTES = 1_232;
-
 export class LpClient {
   private readonly swaps: MarginClient;
   private readonly raydium: RaydiumLp;
@@ -100,12 +81,12 @@ export class LpClient {
 
   /** Adds liquidity with tokens the margin holds. The pool's LP tokens come into the margin. */
   async add({ marginAccount, pool, amountA, amountB, slippageBps = DEFAULT_SLIPPAGE_BPS }: AddLiquidityParams): Promise<Sent> {
-    return this.run([this.addStep(marginAccount, await this.poolAt(pool), { amountA, amountB, slippageBps })]);
+    return runSteps(this.options, [this.addStep(marginAccount, await this.poolAt(pool), { amountA, amountB, slippageBps })]);
   }
 
   /** Turns `bps` of the margin's LP tokens back into the pool's two tokens, which come into the margin. */
   async remove({ marginAccount, pool, bps, slippageBps = DEFAULT_SLIPPAGE_BPS }: { marginAccount: PublicKey; pool: PublicKey; bps: number; slippageBps?: number }): Promise<Sent> {
-    return this.run([(await this.removeStep(marginAccount, await this.poolAt(pool), bps, slippageBps)).step]);
+    return runSteps(this.options, [(await this.removeStep(marginAccount, await this.poolAt(pool), bps, slippageBps)).step]);
   }
 
   /** What `openLeveraged` would leave behind at the prices and the pool's state now. Sends nothing. */
@@ -128,7 +109,7 @@ export class LpClient {
     if (!borrow.isZero()) steps.push({ name: "borrow", build: async () => ({ ixs: [await borrowIx(this.ref(marginAccount), debt, borrow)] }) });
     steps.push(...swaps.map((quote) => this.swapStep(marginAccount, quote, owed)));
     steps.push(this.addStep(marginAccount, pool, { amountA: limits[0], amountB: limits[1], slippageBps }, owed));
-    const sent = await this.run(steps);
+    const sent = await runSteps(this.options, steps);
     return { ...sent, preview, health: await getHealth(program, marginAccount) };
   }
 
@@ -179,14 +160,14 @@ export class LpClient {
       vault = vault.add(await swap(hubMint, debtMint, inHub));
     }
     repay();
-    const { transactions } = await this.run(steps);
+    const { transactions } = await runSteps(this.options, steps);
     const debtLeft = await this.owedBy(marginAccount, debtMint);
     let health = await getHealth(program, marginAccount);
     if (debtLeft === 0n) {
       const rest = gains(before.balances, health, pool.mints.filter((mint) => !mint.equals(debtMint)));
       const quotes = await Promise.all(rest.map(({ mint, amount }) => this.quote(marginAccount, mint, debtMint, amount, slippageBps)));
       if (quotes.length > 0) {
-        transactions.push(...(await this.run(quotes.map((quote) => this.swapStep(marginAccount, quote, {})))).transactions);
+        transactions.push(...(await runSteps(this.options, quotes.map((quote) => this.swapStep(marginAccount, quote, {})))).transactions);
         health = await getHealth(program, marginAccount);
       }
     }
@@ -231,7 +212,7 @@ export class LpClient {
 
   private async preview({ marginAccount, pool, debtMint, equity, borrow, swaps, deposit }: OpenPlan): Promise<LeveragedLpPreview> {
     const { program } = this.options;
-    const [{ authority, balances, book, oracles }, limits] = await Promise.all([fetchBalances(program, marginAccount), fetchLimits(program)]);
+    const [{ authority, balances, liquidity, book, oracles }, limits] = await Promise.all([fetchBalances(program, marginAccount), fetchLimits(program)]);
     const after: Balance[] = balances.map((balance) => ({ ...balance }));
     const change = (mint: PublicKey, amount: BN, isDebt = false) => {
       let entry = after.find((balance) => balance.isDebt === isDebt && balance.asset.mint.equals(mint));
@@ -248,7 +229,7 @@ export class LpClient {
     change(pool.lpMint, deposit.liquidity);
 
     const everyPrice = [...oracles, ...after.flatMap(({ asset }) => book.priceAccounts(asset.mint) ?? [])];
-    const positions = await priceBalances(program, { authority, balances: after, oracles: everyPrice });
+    const positions = await priceBalances(program, { authority, balances: after, liquidity, oracles: everyPrice });
     // Prices of a thousand of each token: a billionth of a dollar is too coarse for one of the cheapest.
     const sample = [...pool.mints, debtMint].map((mint) => ({ asset: book.byMint(mint), isDebt: false }));
     const priced = await Promise.all(
@@ -308,35 +289,6 @@ export class LpClient {
     };
   }
 
-  /** Sends the steps in one transaction when they fit, and one at a time when they do not. */
-  private async run(steps: Step[]): Promise<Sent> {
-    const { conn, wallet } = this.options;
-    const ixsOf = (built: Built[]) => once(built.flatMap(({ ixs }) => ixs));
-    const send = async (batch: Step[], built: Built[]) => {
-      const signature = await sendV0(conn, wallet, ixsOf(built), await lookupTables(conn, built.flatMap(({ tables = [] }) => tables)));
-      return { steps: batch.map(({ name }) => name), signature };
-    };
-    const built: Built[] = [];
-    for (const step of steps) built.push(await step.build());
-    if (steps.length === 1 || fitsOneTransaction(wallet.publicKey, withUnitLimit(ixsOf(built)))) {
-      try {
-        return { transactions: [await send(steps, built)] };
-      } catch (error) {
-        if (steps.length === 1 || !(error instanceof SimulationFailed && error.outOfUnits)) throw error;
-      }
-    }
-    const transactions: Sent["transactions"] = [];
-    for (const step of steps) {
-      try {
-        transactions.push(await send([step], [await step.build()]));
-      } catch (error) {
-        const done = transactions.flatMap((transaction) => transaction.steps).join(", ") || "nothing";
-        throw Object.assign(new Error(`"${step.name}" failed after these went through: ${done}. The margin is within its limits. ${(error as Error).message}`), { cause: error, logs: (error as any).logs, transactions });
-      }
-    }
-    return { transactions };
-  }
-
   private ref(margin: PublicKey): MarginRef {
     const { program, wallet } = this.options;
     return { program, owner: wallet.publicKey, margin };
@@ -345,7 +297,7 @@ export class LpClient {
   /** Reads a pool's account. Its owner is checked: only a DEX program of `config/solana.ts` is one. */
   private async poolAt(pool: PublicKey): Promise<Pool> {
     const found = readPool(await this.options.conn.getAccountInfo(pool));
-    if (!found?.lpMint) throw new Error(`${pool.toBase58()} is not a pool with an LP token: a margin can only swap through the other kinds`);
+    if (!found?.lpMint) throw new Error(`${pool.toBase58()} is not a pool with an LP token: liquidity in a CLMM pool is a position, see ClmmClient`);
     return { pool, mints: found.mints, lpMint: found.lpMint };
   }
 
@@ -396,27 +348,4 @@ function sidesOf(pool: Pool, debtMint: PublicKey): { hub: 0 | 1; other: 0 | 1 } 
   const own = pool.mints.findIndex((mint) => mint.equals(debtMint));
   const hub = own >= 0 ? (own as 0 | 1) : quoteSide(pool);
   return { hub, other: (1 - hub) as 0 | 1 };
-}
-
-/** Without repeats: several steps may open the same token account. */
-function once(ixs: TransactionInstruction[]): TransactionInstruction[] {
-  const seen = new Set<string>();
-  return ixs.filter((ix) => {
-    const id = [ix.programId.toBase58(), ...ix.keys.map(({ pubkey }) => pubkey.toBase58()), ix.data.toString("hex")].join();
-    return !seen.has(id) && seen.add(id);
-  });
-}
-
-/** Whether one transaction can hold all of `ixs`, with every account a lookup table can hold in one. */
-export function fitsOneTransaction(payer: PublicKey, ixs: TransactionInstruction[]): boolean {
-  const keys = new Map([payer, ...ixs.flatMap((ix) => [ix.programId, ...ix.keys.map(({ pubkey }) => pubkey)])].map((key) => [key.toBase58(), key]));
-  if (keys.size > MAX_ACCOUNTS) return false;
-  const state = { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses: [...keys.values()] };
-  const table = new AddressLookupTableAccount({ key: PublicKey.default, state });
-  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: PublicKey.default.toBase58(), instructions: ixs }).compileToV0Message([table]);
-  try {
-    return 1 + 64 * message.header.numRequiredSignatures + message.serialize().length <= MAX_BYTES;
-  } catch {
-    return false;
-  }
 }

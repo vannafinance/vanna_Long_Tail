@@ -139,9 +139,9 @@ fn indexes(out: &mut Vec<u8>, list: &[u16]) {
 }
 
 /// Answers a `CallContext` (target program, then the call's data) with a `CallPermit` chosen by the call's tenth
-/// byte: margin indexes, tokens in, tokens out, spend caps. Actions 100 and up are lies; every other call gets the honest
-/// permit for this program's own calls: the margin signs at 0, pays at most the call's amount from the vault at 1 and
-/// receives into the vault at 2.
+/// byte: margin indexes, tokens in, tokens out, spend caps, position NFT. Actions 100 and up are lies; every other call gets
+/// the honest permit for this program's own calls: the margin signs at 0, pays at most the call's amount from the vault at
+/// 1 and receives into the vault at 2.
 fn answer_review(data: &[u8]) -> ProgramResult {
     let call_len = u32::from_le_bytes(data[40..44].try_into().unwrap()) as usize;
     let call = &data[44..44 + call_len];
@@ -168,6 +168,11 @@ fn answer_review(data: &[u8]) -> ProgramResult {
     indexes(&mut out, tokens_out);
     out.extend_from_slice(&(max_spent.len() as u32).to_le_bytes());
     max_spent.iter().for_each(|cap| out.extend_from_slice(&cap.to_le_bytes()));
+    match action {
+        // An NFT that is none: one of the margin's own vaults.
+        108 => out.extend_from_slice(&[1, 1, 0]),
+        _ => out.push(0),
+    }
     set_return_data(&out);
     Ok(())
 }

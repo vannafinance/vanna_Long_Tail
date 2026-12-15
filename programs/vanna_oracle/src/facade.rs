@@ -2,22 +2,25 @@
 //! from; the facade looks the token up in the price book and asks that protocol's oracle. Each one has its own file, and
 //! an oracle that needs another token's price asks the facade for it:
 //!
-//! | File        | Prices                                                          |
-//! |-------------|-----------------------------------------------------------------|
-//! | `coingecko` | a token Vanna's keeper posts a CoinGecko price for              |
-//! | `pyth`      | a token with a Pyth feed                                        |
-//! | `raydium`   | an AMM v4 or CPMM pool's LP token, from the pool's two tokens   |
-//! | `kamino`    | a Kamino receipt, from its liquidity token                      |
+//! | File        | Prices                                                                 |
+//! |-------------|------------------------------------------------------------------------|
+//! | `coingecko` | a token Vanna's keeper posts a CoinGecko price for                     |
+//! | `pyth`      | a token with a Pyth feed                                               |
+//! | `raydium`   | a pool's LP token or a CLMM position's NFT, from the pool's two tokens |
+//! | `kamino`    | a Kamino receipt, from its liquidity token                             |
+//!
+//! A position's NFT is the one thing priced without an entry in the book: each position has its own, and its account says
+//! all there is to know about it. Its pool's two tokens need theirs.
 use crate::coingecko::CoinGeckoOracle;
 use crate::kamino::KaminoOracle;
 use crate::price::{OraclePrice, TokenPair};
 use crate::pyth::PythOracle;
-use crate::raydium::RaydiumLpOracle;
+use crate::raydium::{find_position, position_price, RaydiumLpOracle};
 use crate::state::{PriceBook, PriceSource, SourceKind};
 use crate::OracleError;
 use anchor_lang::prelude::*;
 use anchor_lang::Discriminator;
-use vanna_credit_layer::interface::{PriceQuery, PriceResult};
+use vanna_credit_layer::interface::{PriceChecks, PriceQuery, PriceResult};
 
 /// What every token oracle answers.
 pub trait Oracle {
@@ -67,10 +70,20 @@ impl PriceContext<'_, '_> {
     /// What a margin's holding or debt is worth. A holding that cannot be priced counts 0 and passes no check; a debt that
     /// cannot, a token with no source or an account left out fails the call.
     pub fn value_of(&self, query: &PriceQuery) -> Result<PriceResult> {
-        let source = self.book.find(&query.asset).ok_or(OracleError::UnknownAsset)?;
-        // An LP token is priced at the least its tokens can be worth: right for what is held, not for what is owed.
-        require!(!query.liability || source.kind()? != SourceKind::Lp, OracleError::UnsupportedPriceSource);
-        match self.price_of(source).and_then(|price| price.value_of(query.amount, source.decimals, query.liability)) {
+        // Liquidity is priced at the least its tokens can be worth: right for what is held, not for what is owed.
+        let (price, decimals, is_liquidity) = match self.book.find(&query.asset) {
+            Some(source) => (self.price_of(source), source.decimals, source.kind()? == SourceKind::Lp),
+            None => {
+                let position = find_position(self.accounts, &query.asset).ok_or(OracleError::UnknownAsset)?;
+                if position.liquidity == 0 {
+                    // Worth nothing at any price.
+                    return Ok(PriceResult { checks: PriceChecks::ALL.0, ..PriceResult::default() });
+                }
+                (position_price(&position, self), 0, true)
+            }
+        };
+        require!(!query.liability || !is_liquidity, OracleError::UnsupportedPriceSource);
+        match price.and_then(|price| price.value_of(query.amount, decimals, query.liability)) {
             Err(error) if !query.liability && !is_missing_account(&error) => Ok(PriceResult::default()),
             value => value,
         }

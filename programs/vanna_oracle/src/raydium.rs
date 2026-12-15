@@ -1,17 +1,20 @@
-//! Raydium: the price of an AMM v4 or CPMM pool's LP token, from the pool's two tokens.
+//! Raydium: an AMM v4 or CPMM pool's LP token, and a CLMM position by its NFT. Both are priced from the pool's two
+//! tokens, whose own prices `p0` and `p1` are asked of the facade, so pushing a pool does not move either price.
 //!
 //! ```text
-//! LP price = 2 × sqrt(r0 × r1 × p0 × p1) / LP supply
+//! LP token = 2 × sqrt(r0 × r1 × p0 × p1) / LP supply
+//! position = L × (1/s − 1/s_upper) × p0 + L × (s − s_lower) × p1,   s = sqrt(p0 / p1) held between its two ticks
 //! ```
 //!
-//! Adapted from https://blog.alphaventuredao.io/fair-lp-token-pricing. A swap moves the reserves along `r0 × r1 = k`, so
-//! pushing the pool does not move this price. `p0` and `p1` are the tokens' own prices, asked of the facade. The supply
-//! is the one the pool keeps and pays withdrawals by, not the mint's: the mint's also falls when someone burns LP tokens,
-//! which would price every token left far above what the pool pays for it.
+//! The first is adapted from https://blog.alphaventuredao.io/fair-lp-token-pricing: a swap moves the reserves along
+//! `r0 × r1 = k`. The supply is the one the pool keeps and pays withdrawals by, not the mint's: the mint's also falls when
+//! someone burns LP tokens, which would price every token left far above what the pool pays for it.
 //!
-//! A CLMM pool has no LP token: each position is an NFT. Only its own rate is read here: `coingecko` checks a posted
-//! price against the rate of the token's pool.
-use crate::facade::{find_account, pubkey_at, u128_at, u64_at, Oracle, PriceContext};
+//! The second is the least a position can be worth at these prices, whatever the pool's rate is. Fees it has earned are
+//! not counted until they are collected. Any CLMM pool will do, as long as both of its tokens have a price in the book.
+//!
+//! A pool's own rate is read for one thing only: `coingecko` checks a posted price against the rate of the token's pool.
+use crate::facade::{find_account, i32_at, pubkey_at, u128_at, u64_at, Oracle, PriceContext};
 use crate::price::{OraclePrice, Price};
 use crate::state::{PoolKind, PriceSource};
 use crate::OracleError;
@@ -183,4 +186,115 @@ fn clmm_pool(account: &AccountInfo) -> Result<Pool> {
         rate: Some(Price::from_sqrt_x64(u128_at(&data, 253))?),
         lp_token: None,
     })
+}
+
+/// A CLMM position as its own account describes it. Whoever holds the NFT owns it.
+pub struct Position {
+    pub nft_mint: Pubkey,
+    pub pool: Pubkey,
+    pub ticks: [i32; 2],
+    pub liquidity: u128,
+}
+
+/// The furthest tick Raydium allows from 0.
+pub const MAX_TICK: i32 = 443_636;
+
+/// The position `nft_mint` stands for, if this call passed its account.
+pub fn find_position(accounts: &[AccountInfo], nft_mint: &Pubkey) -> Option<Position> {
+    accounts.iter().filter_map(read_position).find(|position| position.nft_mint == *nft_mint)
+}
+
+/// CLMM's `PersonalPositionState`. Only Raydium can write one, and it writes one per NFT.
+fn read_position(account: &AccountInfo) -> Option<Position> {
+    const PERSONAL_POSITION: [u8; 8] = [70, 111, 150, 126, 230, 15, 25, 117];
+    let data = account.try_borrow_data().ok()?;
+    if *account.owner != CLMM || data.len() < 97 || !data.starts_with(&PERSONAL_POSITION) {
+        return None;
+    }
+    Some(Position {
+        // `nft_mint`, `pool_id`, `tick_lower_index`, `tick_upper_index`, `liquidity`.
+        nft_mint: pubkey_at(&data, 9),
+        pool: pubkey_at(&data, 41),
+        ticks: [i32_at(&data, 73), i32_at(&data, 77)],
+        liquidity: u128_at(&data, 81),
+    })
+}
+
+/// The price of a position's NFT: all the liquidity it stands for.
+pub fn position_price(position: &Position, prices: &PriceContext) -> Result<OraclePrice> {
+    let account = find_account(prices.accounts, &position.pool)?;
+    require_keys_eq!(*account.owner, CLMM, OracleError::InvalidPool);
+    let tokens = prices.pair(&read_pool(account)?.mints)?;
+    let range = [sqrt_price_at(position.ticks[0])?, sqrt_price_at(position.ticks[1])?];
+    tokens.combine(prices.now, |token_prices| {
+        Price::new(position.liquidity, 0)?.checked_mul(unit_value(range, token_prices, tokens.decimals)?)
+    })
+}
+
+/// What one unit of liquidity between two square-root prices is worth at the tokens' prices, in dollars.
+pub fn unit_value([lower, upper]: [u128; 2], [p0, p1]: [Price; 2], decimals: [u8; 2]) -> Result<Price> {
+    require!(lower < upper, OracleError::InvalidPool);
+    // The price of one raw unit of each token.
+    let [v0, v1] = [p0.per_raw_unit(decimals[0])?, p1.per_raw_unit(decimals[1])?];
+    let sqrt_price = v0.scaled(1, v1.value.into(), neg(v1.exponent)?)?.to_sqrt_x64()?.clamp(lower, upper);
+
+    let first = (sqrt_price < upper)
+        .then(|| {
+            // 2^64 × (upper − s) / (s × upper), all three with 64 fraction bits.
+            let (s, upper_price) = (Price::new(sqrt_price, 0)?, Price::new(upper, 0)?);
+            Price::new(upper - sqrt_price, 0)?
+                .scaled(1 << 64, s.value.into(), neg(s.exponent)?)?
+                .scaled(1, upper_price.value.into(), neg(upper_price.exponent)?)?
+                .checked_mul(v0)
+        })
+        .transpose()?;
+    let second = (sqrt_price > lower)
+        .then(|| Price::new(sqrt_price - lower, 0)?.scaled(1, 1 << 64, 0)?.checked_mul(v1))
+        .transpose()?;
+    match (first, second) {
+        (Some(first), Some(second)) => first.plus(second),
+        (Some(only), None) | (None, Some(only)) => Ok(only),
+        (None, None) => err!(OracleError::InvalidPool),
+    }
+}
+
+fn neg(exponent: i32) -> Result<i32> {
+    exponent.checked_neg().ok_or_else(|| OracleError::MathOverflow.into())
+}
+
+/// `1.0001^(−2^i / 2)` with 64 fraction bits, for each bit `i` of a tick: the factors Raydium itself multiplies, so a
+/// tick's square-root price here is the pool's to the last bit.
+const TICK_FACTORS: [u128; 19] = [
+    0xfffcb933bd6fb800,
+    0xfff97272373d4000,
+    0xfff2e50f5f657000,
+    0xffe5caca7e10f000,
+    0xffcb9843d60f7000,
+    0xff973b41fa98e800,
+    0xff2ea16466c9b000,
+    0xfe5dee046a9a3800,
+    0xfcbe86c7900bb000,
+    0xf987a7253ac65800,
+    0xf3392b0822bb6000,
+    0xe7159475a2caf000,
+    0xd097f3bdfd2f2000,
+    0xa9f746462d9f8000,
+    0x70d869a156f31c00,
+    0x31be135f97ed3200,
+    0x9aa508b5b85a500,
+    0x5d6af8dedc582c,
+    0x2216e584f5fa,
+];
+
+/// The square root of the price at `tick`, with 64 fraction bits.
+pub fn sqrt_price_at(tick: i32) -> Result<u128> {
+    let distance = tick.unsigned_abs();
+    require!(distance <= MAX_TICK as u32, OracleError::InvalidPool);
+    // Each factor is under 2^64 and the product never over it, so no step passes 128 bits.
+    let ratio = TICK_FACTORS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| distance & (1 << i) != 0)
+        .fold(1u128 << 64, |ratio, (_, factor)| (ratio * factor) >> 64);
+    Ok(if tick > 0 { u128::MAX / ratio } else { ratio })
 }

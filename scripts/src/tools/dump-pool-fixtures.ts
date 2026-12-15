@@ -4,17 +4,18 @@
  *
  *   npm run dump-pool-fixtures
  *
- * Read-only. Each `.acct` file is the owner, lamports, the executable flag, then the data, as the other fixtures.
+ * Read-only.
  */
 import { PublicKey } from "@solana/web3.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { JUP, WSOL } from "../config/solana";
-import { log, REPO_DIR } from "../lib/chain";
+import { REPO_DIR } from "../lib/chain";
 import { CoinGecko } from "../lib/coingecko";
 import { mainnetConnection } from "../lib/env";
 import { poolCheckAccounts, usdE9 } from "../lib/feeds";
 import { BOME, FIXTURE_TOKENS, POPCAT, RAY, WIF } from "./fixture-tokens";
+import { saveAccounts } from "./fixtures";
 
 const OUT = path.join(REPO_DIR, "tests", "fixtures", "pools");
 
@@ -39,19 +40,9 @@ async function main(): Promise<void> {
     const [, , ...vaults] = await poolCheckAccounts(conn, new PublicKey(pool), mint);
     for (const key of [pool, ...vaults.map(String)]) accounts.add(key);
   }
-  const keys = [...accounts];
   const prices = await new CoinGecko().tokenPrices(FIXTURE_TOKENS.map((t) => t.mint));
-  const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys.map((key) => new PublicKey(key)));
   fs.mkdirSync(OUT, { recursive: true });
-  for (const file of fs.readdirSync(OUT)) if (file.endsWith(".acct")) fs.unlinkSync(path.join(OUT, file));
-  value.forEach((account, i) => {
-    if (!account) throw new Error(`${keys[i]} does not exist`);
-    const lamports = Buffer.alloc(8);
-    lamports.writeBigUInt64LE(BigInt(account.lamports));
-    const blob = Buffer.concat([account.owner.toBuffer(), lamports, Buffer.from([Number(account.executable)]), account.data]);
-    fs.writeFileSync(path.join(OUT, `${keys[i]}.acct`), blob);
-  });
-  const time = (await conn.getBlockTime(context.slot)) ?? Math.floor(Date.now() / 1000);
+  const { time } = await saveAccounts(conn, OUT, [...accounts].map((key) => new PublicKey(key)));
   const rows = FIXTURE_TOKENS.map(({ symbol, mint }) => {
     const price = prices.get(mint.toBase58());
     if (!price) throw new Error(`no price for ${symbol}`);
@@ -66,7 +57,6 @@ async function main(): Promise<void> {
     "",
   ];
   fs.writeFileSync(path.join(OUT, "snapshot.rs"), snapshot.join("\n"));
-  log(`${keys.length} accounts`, `slot ${context.slot}, ${OUT}`);
 }
 
 main().catch((err) => {

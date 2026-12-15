@@ -42,6 +42,9 @@ pub const SOL_RESERVE: KaminoReserve = KaminoReserve {
 };
 
 pub fn set_token_balance(svm: &mut LiteSVM, owner: &Pubkey, mint: &Pubkey, amount: u64) -> Pubkey {
+    if svm.get_account(mint).is_some_and(|account| account.owner == TOKEN_2022) {
+        return set_token_2022_balance(svm, owner, mint, amount);
+    }
     let ata = get_associated_token_address(owner, mint);
     let rent = svm.minimum_balance_for_rent_exemption(spl_token_interface::state::Account::LEN);
     let native = *mint == NATIVE_MINT;
@@ -61,6 +64,17 @@ pub fn set_token_balance(svm: &mut LiteSVM, owner: &Pubkey, mint: &Pubkey, amoun
     svm.set_account(ata, SvmAccount { lamports, data, owner: spl_token_interface::ID, executable: false, rent_epoch: 0 })
         .unwrap();
     ata
+}
+
+/// The account as the token program opens it, with the extensions the mint asks for, then the balance written in.
+fn set_token_2022_balance(svm: &mut LiteSVM, owner: &Pubkey, mint: &Pubkey, amount: u64) -> Pubkey {
+    let payer = funded_keypair(svm);
+    send(svm, &payer, &[ix_create_vault(&payer.pubkey(), owner, mint, &TOKEN_2022)], &[]).expect("open the token account");
+    let key = ata_for(owner, mint, &TOKEN_2022);
+    let mut account = svm.get_account(&key).unwrap();
+    account.data[64..72].copy_from_slice(&amount.to_le_bytes());
+    svm.set_account(key, account).unwrap();
+    key
 }
 
 pub fn kamino_call_data(selector: [u8; 8], amount: u64) -> Vec<u8> {

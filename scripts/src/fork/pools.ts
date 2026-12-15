@@ -2,13 +2,15 @@
  * Pools on a local fork. Surfpool copies an account from mainnet when something first reads it and then keeps that
  * copy, so the accounts of a pool drift apart in time. These helpers copy what a swap touches again, all at once.
  */
-import { Raydium } from "@raydium-io/raydium-sdk-v2";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { Raydium, TickArrayUtil } from "@raydium-io/raydium-sdk-v2";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { loadPools, PoolEntry } from "../config/pools";
 import { TOKENS } from "../config/solana";
-import { chainTime, MAINNET_RPC_URL } from "../lib/chain";
+import { fetchLiquidity, LiquidityPosition, positionMintsOf } from "../devnet/positions";
+import { chainTime, MAINNET_RPC_URL, programAs } from "../lib/chain";
 import { ata } from "../lib/cli";
 import { readPool } from "../lib/pools";
+import { tickArray } from "../lp/clmm";
 import { SwapInstructions } from "../swap/types";
 import { callForkCheatcode, setAccount } from "./pyth";
 
@@ -28,14 +30,59 @@ async function catchUpClock(conn: Connection): Promise<void> {
   while ((await conn.getSlot("processed")) <= jumpedAt + 1) await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
+/** Where a CLMM pool keeps its tick spacing, its active liquidity, its tick and one bit for each tick array with a tick in use. */
+export const CLMM_POOL = { tickSpacing: 235, liquidity: 237, sqrtPriceX64: 253, tick: 269, arrayBits: 904 };
+/** The pool's own bits are for this many tick arrays each side of tick 0. */
+const ARRAY_BITS_SIDE = 512;
+
+/**
+ * The CLMM positions margins hold on the fork, which mainnet knows nothing of, and the tick arrays they start and end in.
+ * A copy of such an array would wipe the position out, so it stays as it is: its other ticks keep the liquidity mainnet
+ * had when the fork first read them. A position anyone else holds, a liquidator for one, is not protected.
+ */
+async function localPositions(conn: Connection): Promise<{ positions: LiquidityPosition[]; arrays: Set<string> }> {
+  const margins: { account: Parameters<typeof positionMintsOf>[0] }[] = await (programAs(conn, Keypair.generate()).account as any).marginAccount.all();
+  const positions = await fetchLiquidity(conn, margins.flatMap(({ account }) => positionMintsOf(account)));
+  const pools = positions.length > 0 ? await conn.getMultipleAccountsInfo(positions.map(({ pool }) => pool)) : [];
+  const arrays = positions.flatMap(({ pool, tickLower, tickUpper }, i) => {
+    const state = { tickSpacing: pools[i]!.data.readUInt16LE(CLMM_POOL.tickSpacing) };
+    return [tickLower, tickUpper].map((tick) => tickArray({ address: pool, state }, tick).toBase58());
+  });
+  return { positions, arrays: new Set(arrays) };
+}
+
+/** A CLMM pool's account from mainnet, with what the fork's own positions in it add: their liquidity, and their ticks' bits. */
+export function withPositions(data: Buffer, positions: Pick<LiquidityPosition, "tickLower" | "tickUpper" | "liquidity">[]): Buffer {
+  const copy = Buffer.from(data);
+  const tick = copy.readInt32LE(CLMM_POOL.tick);
+  const tickSpacing = copy.readUInt16LE(CLMM_POOL.tickSpacing);
+  for (const { tickLower, tickUpper, liquidity } of positions) {
+    if (tick >= tickLower && tick < tickUpper) writeU128(copy, CLMM_POOL.liquidity, readU128(copy, CLMM_POOL.liquidity) + liquidity);
+    for (const end of [tickLower, tickUpper]) {
+      const bit = TickArrayUtil.getTickArrayStartIndex(end, tickSpacing) / TickArrayUtil.tickCount(tickSpacing) + ARRAY_BITS_SIDE;
+      if (bit >= 0 && bit < 2 * ARRAY_BITS_SIDE) copy[CLMM_POOL.arrayBits + (bit >> 3)] |= 1 << (bit & 7);
+    }
+  }
+  return copy;
+}
+
+export const readU128 = (data: Buffer, at: number) => data.readBigUInt64LE(at) + (data.readBigUInt64LE(at + 8) << 64n);
+export function writeU128(data: Buffer, at: number, value: bigint): void {
+  data.writeBigUInt64LE(value & ((1n << 64n) - 1n), at);
+  data.writeBigUInt64LE(value >> 64n, at + 8);
+}
+
 /** Copies accounts from mainnet, read together so that a pool matches its vaults. Missing ones are left out. */
 export async function copyFromMainnet(conn: Connection, keys: readonly PublicKey[]): Promise<void> {
   const mainnet = new Connection(MAINNET_RPC_URL, "confirmed");
+  const { positions, arrays } = await localPositions(conn);
   const unique = [...new Set(keys.map((key) => key.toBase58()))].map((key) => new PublicKey(key));
   for (let i = 0; i < unique.length; i += BATCH) {
     const batch = unique.slice(i, i + BATCH);
     for (const [k, account] of (await mainnet.getMultipleAccountsInfo(batch)).entries()) {
-      if (account && !account.executable) await setAccount(conn, batch[k], account.lamports, account.data, account.owner);
+      if (!account || account.executable || arrays.has(batch[k].toBase58())) continue;
+      const own = positions.filter(({ pool }) => pool.equals(batch[k]));
+      await setAccount(conn, batch[k], account.lamports, own.length > 0 ? withPositions(account.data, own) : account.data, account.owner);
     }
   }
   await catchUpClock(conn);
