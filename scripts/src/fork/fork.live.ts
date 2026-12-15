@@ -131,16 +131,16 @@ test("margin: a swap that would leave the health factor under 1.45 fails", async
   const router = forkRouter(conn, { adapters: [adapters.raydium], maxPriceImpactBps: 9_999 });
   const { margin, deposit, run, client, health } = await openMargin(router);
   await deposit(USDC, 3_000);
-  await run("borrow", { asset: "usdc", amount: "6000" });
+  await run("borrow", { asset: "usdc", amount: "5990" });
   const jupPrice = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), JUP.mint))!.price;
   for (const amount of [8_900, 7_000, 5_000, 4_000, 3_000]) {
     const { best: quote } = await router.route({ inputMint: USDC.mint, outputMint: JUP.mint, amountIn: units(USDC, amount), slippageBps: SLIPPAGE_BPS, owner: margin });
     const worth = quote ? (Number(quote.outAmount.toString()) / 10 ** JUP.decimals) * jupPrice : 0;
-    // $9,000 held for $6,000 owed: 1.45 is $300 away.
+    // $8,990 held for $5,990 owed: 1.45 is $305 away.
     if (!quote || amount - worth < 400) continue;
     console.log(`  $${amount} of USDC for $${worth.toFixed(2)} of JUP, from a health factor of ${(await health()).hf.toFixed(4)}`);
     await refused(client.swapWith(quote, margin), /HealthTooLow/);
-    assert.equal(await balance(margin, USDC), 9_000_000_000n);
+    assert.equal(await balance(margin, USDC), 8_990_000_000n);
     return;
   }
   assert.fail("no swap loses enough to test with");
@@ -167,14 +167,15 @@ test("margin: only a registered program runs, only the margin is paid, and the p
   assert.ok((await balance(margin, USDC)) >= BigInt(quote.minOut.toString()));
 });
 
-test("leverage: 100 USDC borrows 200, and not a dollar more", async () => {
+// Pyth counts what is held at the lower of the price and its average, and what is owed at the higher: exactly 3x fits only while they meet.
+test("leverage: 100 USDC borrows 199, and not 201", async () => {
   await freshPrices();
   const { deposit, run, health } = await openMargin();
   await deposit(USDC, 100);
-  await run("borrow", { asset: "usdc", amount: "200" });
+  await run("borrow", { asset: "usdc", amount: "199" });
   const { hf, leverage } = await health();
-  assert.ok(Math.abs(leverage - 3) < 0.0001 && Math.abs(hf - 1.5) < 0.0001, `${leverage}x at ${hf}`);
-  await refused(run("borrow", { asset: "usdc", amount: "1" }), /LeverageTooHigh/);
+  assert.ok(leverage > 2.98 && leverage <= 3 && Math.abs(hf - 1.5) < 0.01, `${leverage}x at ${hf}`);
+  await refused(run("borrow", { asset: "usdc", amount: "2" }), /LeverageTooHigh/);
 });
 
 test("2.35x into CRCLx, then the price falls: new risk stops, repaying still works, and a liquidation follows", async () => {

@@ -54,10 +54,10 @@ function printPreview(preview: LeveragedLpPreview): void {
   log("note", preview.impermanentLoss.note);
 }
 
-/** `--equity` in whole tokens of `--borrow` (usdc by default), and `--leverage` (3 by default). */
+/** `--equity` in whole tokens of `--borrow` (usdc by default), and `--leverage` (2.95 by default). */
 function leveragedArgs(args: Record<string, string>): Pick<OpenLeveragedParams, "debtMint" | "equity" | "leverage"> {
   const borrow = assetKeyFromString(optionalArg(args, "borrow", "usdc"));
-  return { debtMint: ASSET_MINTS[borrow], equity: toBaseUnits(requireArg(args, "equity"), ASSET_DECIMALS[borrow]), leverage: Number(optionalArg(args, "leverage", "3")) };
+  return { debtMint: ASSET_MINTS[borrow], equity: toBaseUnits(requireArg(args, "equity"), ASSET_DECIMALS[borrow]), leverage: Number(optionalArg(args, "leverage", "2.95")) };
 }
 
 export const LP: Record<string, Command> = {

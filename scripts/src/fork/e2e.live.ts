@@ -13,7 +13,7 @@ import { LENDING } from "../devnet/lending";
 import { agentAs, chainTime, EXPONENT_OFFSET, PRICE_OFFSET, programAs } from "../lib/chain";
 import { ata, tokenBalance } from "../lib/cli";
 import { lpAssetsOf } from "../lib/config";
-import { feedState, fetchPriceFeed } from "../lib/feeds";
+import { feedState, fetchPriceFeed, fetchPrices } from "../lib/feeds";
 import { priceFeedPda } from "../lib/pda";
 import { RaydiumLp } from "../lp/raydium";
 import { MarginClient } from "../margin/client";
@@ -120,7 +120,7 @@ async function withdrawAll({ wallet, margin, run, health }: Margin): Promise<num
 test("1. prices: every token's on-chain price agrees with CoinGecko, Pyth and what Jupiter trades it for", async () => {
   await freshPrices(true);
   const jupiter = new JupiterAdapter();
-  const listed = await coingecko.tokenPrices(TOKENS.map(({ mint }) => mint));
+  const listed = await fetchPrices(coingecko, conn, TOKENS.map(({ mint }) => mint), await chainTime(conn));
   const usdc = await priceOf(USDC);
   for (const token of TOKENS) {
     const onChain = await priceOf(token);

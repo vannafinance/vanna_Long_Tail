@@ -72,7 +72,7 @@ Borrowed funds that stay in the margin account, and the tokens bought with them,
 
 | Setting | Value | Meaning |
 |---|---|---|
-| Maximum leverage | 3x | Total assets ÷ (total assets − debt). At weight 1.0, 3x is a health factor of 1.5. At 0.85 the action floor comes first, at about 2.4x |
+| Maximum leverage | 3x | Total assets ÷ (total assets − debt). At weight 1.0, 3x is a health factor of 1.5. At 0.85 the action floor comes first, at about 2.4x. An app should offer a little less than 3x: see below |
 | Action floor | 1.45 | The lowest health factor that borrowing, withdrawing or swapping may leave |
 | Liquidation | 1.10 | At or below this, anyone may close the account |
 
@@ -88,6 +88,7 @@ All three are admin settings in the protocol's config account, set from [scripts
 | Liquidate | The health factor is at or below 1.10 |
 
 - **A stale or paused price blocks borrowing, and any withdrawal, swap or liquidity change in an account with debt.** Deposits and repayments still work.
+- **New risk is valued with caution.** A token priced by Pyth counts at the lower of its price and its moving average when held, and at the higher when owed. The two were 0.3% apart for SOL on 15 December 2026, and 0.01% for USDC. So a loan of exactly 3x is usually refused, and 2.95x fits. It also means that between 1.10 and 1.45, SOL can be sold for USDC while it trades above its average by more than the swap's fee. Buying more SOL is refused.
 - **A pause does not stop liquidation.** A feed pauses when CoinGecko and the pool disagree by 3%, which happens in exactly the crashes liquidation exists for. While two prices disagree, a liquidation counts the one that is better for the account, so a single wrong price cannot liquidate anyone. It still needs a fresh price.
 - **The deposit exception:** adding a *new* token to an account that has debt must leave it above the liquidation line. Otherwise a borrower could add dust of a new token just before each liquidation to make it fail. Topping up a token already held, or depositing one that is owed, is always allowed.
 
@@ -337,11 +338,11 @@ npm run devnet -- swap --from usdc --to spyx --amount 50
 npm run devnet -- get-health-factor
 ```
 
-A 3x liquidity position, from 100 USDC already deposited:
+A 2.95x liquidity position, from 100 USDC already deposited:
 
 ```sh
-npm run devnet -- preview-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 3
-npm run devnet -- open-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 3
+npm run devnet -- preview-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 2.95
+npm run devnet -- open-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 2.95
 npm run devnet -- close-leveraged-lp --pool sol-usdc-lp
 ```
 

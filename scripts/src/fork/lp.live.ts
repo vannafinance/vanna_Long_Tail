@@ -87,7 +87,7 @@ for (const { name, pool, refusal } of POOLS) {
 const direct = () => forkRouter(conn, { adapters: [adapters.raydium], log: () => {} });
 
 /** A margin with 100 USDC in, and `leverage` of it in a pool. */
-async function leveraged(pool: PublicKey, leverage = 3) {
+async function leveraged(pool: PublicKey, leverage = 2.95) {
   const opened = await openMargin(direct());
   await opened.deposit(USDC, 100);
   const result = await opened.lp.openLeveraged({ marginAccount: opened.margin, pool, debtMint: USDC.mint, equity: units(USDC, 100), leverage, slippageBps: SLIPPAGE_BPS });
@@ -135,7 +135,7 @@ for (const { name, mint, lp: { pool: address, tokens: names } } of LISTED) {
 }
 
 for (const { name } of LISTED) {
-  test(`leverage, ${name}: 100 USDC opens 3x in one call and closes back to USDC; 3.1x is refused`, async () => {
+  test(`leverage, ${name}: 100 USDC opens 2.95x in one call and closes back to USDC; 3.1x is refused`, async () => {
     await freshPrices();
     await syncPoolsOnFork(conn);
     const { margin, lp, health, run, result } = await leveraged(poolOf(name));
@@ -147,9 +147,9 @@ for (const { name } of LISTED) {
     console.log(`  health factor ${opened.hf.toFixed(4)} (preview ${preview.healthFactor.toFixed(4)}), ${opened.leverage.toFixed(3)}x; liquidity $${lpUsd.toFixed(2)} (preview $${preview.lpUsd.toFixed(2)})`);
     console.log(`  liquidated if ${tokenByMint(preview.liquidation!.mint).symbol} moves ${preview.liquidation!.changePct.toFixed(1)}%. ${preview.impermanentLoss.note}`);
     assert.ok(opened.hf >= 1.45 && Math.abs(opened.hf - preview.healthFactor) < 0.01, `${opened.hf}`);
-    assert.ok(Math.abs(lpUsd / preview.lpUsd - 1) < 0.02 && lpUsd > 280);
-    // 200 USDC, at whatever USDC trades for.
-    assert.ok(Math.abs(inUsd(USDC, opened.debtUsd) - 200) < 0.5, `${opened.debtUsd}`);
+    assert.ok(Math.abs(lpUsd / preview.lpUsd - 1) < 0.02 && lpUsd > 275);
+    // 195 USDC, at whatever USDC trades for.
+    assert.ok(Math.abs(inUsd(USDC, opened.debtUsd) - 195) < 0.5, `${opened.debtUsd}`);
 
     const closed = await lp.closeLeveraged({ marginAccount: margin, pool: poolOf(name), debtMint: USDC.mint, slippageBps: SLIPPAGE_BPS });
     const left = Number(await balance(margin, USDC)) / 1e6;
@@ -225,8 +225,9 @@ test("a price crash: taking liquidity out and repaying works under 1.45, and a l
     const removed = await health();
     console.log(`  opened at ${opened.hf.toFixed(4)}; SOL ${((factor - 1) * 100).toFixed(1)}%: ${low.hf.toFixed(4)}, after taking a fifth out ${removed.hf.toFixed(4)}`);
     assert.ok(Math.abs(removed.hf - low.hf) < 0.01);
-    // A swap costs its fee, so under the borrow line it is refused. Money brought in can always repay.
-    await refused(client.swap({ marginAccount: margin, inputMint: WSOL.mint, outputMint: USDC.mint, amountIn: units(WSOL, inUsd(WSOL, 5)), slippageBps: 1_000 }), /HealthTooLow/);
+    // A swap costs its fee, so under the borrow line it is refused. Not always one out of SOL: while SOL trades above its
+    // average it counts for less than it sells for. Money brought in can always repay.
+    await refused(client.swap({ marginAccount: margin, inputMint: USDC.mint, outputMint: WSOL.mint, amountIn: units(USDC, 5), slippageBps: 1_000 }), /HealthTooLow/);
     await deposit(USDC, 10);
     await run("repay-from-margin", { asset: "usdc", amount: "10" });
     assert.ok((await health()).hf > removed.hf);
