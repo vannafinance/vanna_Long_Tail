@@ -2,12 +2,19 @@
  * Every account of one of the core's types: the assets it knows, the pools it lists. Only a scan of the whole program
  * finds them, which RPCs limit harder than any other call, and only the admin ever adds one. So the addresses of a scan
  * are kept for a minute, and each call reads just those accounts again.
+ *
+ * When a scan fails with nothing kept (a hosted fork forwards program scans to its mainnet upstream, which rate-limits
+ * them: on 2026-12-15 it refused every one, so the fork's deploy could not run) the addresses come from
+ * `registryHooks.known`: `loadConfig` sets it to the asset configs of the config's mints.
  */
 import * as anchor from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 
 const KEEP_MS = 60_000;
 const scans = new Map<string, { at: number; addresses: PublicKey[] }>();
+
+/** Addresses of a type known without a scan, used when a scan fails and none was kept. */
+export const registryHooks: { known: Record<string, () => PublicKey[]> } = { known: {} };
 
 async function addressesOf(program: anchor.Program, type: string, now: number): Promise<PublicKey[]> {
   const { connection } = program.provider;
@@ -23,6 +30,8 @@ async function addressesOf(program: anchor.Program, type: string, now: number): 
   } catch (error) {
     // What was there a while ago still is: the core closes none of these accounts.
     if (kept) return kept.addresses;
+    const known = registryHooks.known[type]?.();
+    if (known?.length) return known;
     throw error;
   }
 }

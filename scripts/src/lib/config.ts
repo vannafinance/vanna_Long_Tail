@@ -9,6 +9,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { SCRIPTS_DIR } from "./chain";
 import { toBaseUnits, UNCAPPED } from "./cli";
+import { assetConfigPda } from "./pda";
+import { registryHooks } from "./registry";
 
 /** A cap in whole tokens, or no cap. */
 export type Cap = "uncapped" | string;
@@ -160,7 +162,10 @@ export function configFile(network: string, file?: string): string {
 export function loadConfig(network: string, file?: string): NetworkConfig {
   const at = configFile(network, file);
   if (!fs.existsSync(at)) throw new Error(`no network config ${at}`);
-  return JSON.parse(fs.readFileSync(at, "utf8"));
+  const cfg: NetworkConfig = JSON.parse(fs.readFileSync(at, "utf8"));
+  // Every asset config this network can have, known without a scan of the program (see `registryHooks`).
+  registryHooks.known.assetConfig ??= () => Object.values(cfg.assets).map(({ mint }) => assetConfigPda(new PublicKey(mint))[0]);
+  return cfg;
 }
 
 /** A key the config sets, refusing a placeholder still left in it. */

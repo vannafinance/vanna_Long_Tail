@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PublicKey } from "@solana/web3.js";
-import { fetchEvery } from "./registry";
+import { fetchEvery, registryHooks } from "./registry";
 
 /** A program whose scans and reads are counted, with `live` as its accounts. */
 function fakeProgram(live: Map<string, number>) {
@@ -44,4 +44,16 @@ test("a refused scan falls back to the last one, and fails only when there is no
   assert.deepEqual(await values(0), [7]);
   calls.broken = true;
   assert.deepEqual(await values(120_000), [7]);
+});
+
+test("a refused scan with none kept reads the addresses known without one, those that exist", async () => {
+  const [made, notYet] = [PublicKey.unique(), PublicKey.unique()];
+  const { calls, values } = fakeProgram(new Map([[made.toBase58(), 5]]));
+  calls.broken = true;
+  registryHooks.known.assetConfig = () => [made, notYet];
+  try {
+    assert.deepEqual(await values(0), [5]);
+  } finally {
+    delete registryHooks.known.assetConfig;
+  }
 });

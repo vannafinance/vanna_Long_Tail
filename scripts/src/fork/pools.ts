@@ -41,14 +41,47 @@ const ARRAY_BITS_SIDE = 512;
  * had when the fork first read them. A position anyone else holds, a liquidator for one, is not protected.
  */
 async function localPositions(conn: Connection): Promise<{ positions: LiquidityPosition[]; arrays: Set<string> }> {
-  const margins: { account: Parameters<typeof positionMintsOf>[0] }[] = await (programAs(conn, Keypair.generate()).account as any).marginAccount.all();
-  const positions = await fetchLiquidity(conn, margins.flatMap(({ account }) => positionMintsOf(account)));
+  const margins = await marginAccounts(conn);
+  const positions = await fetchLiquidity(conn, margins.flatMap((account) => positionMintsOf(account)));
   const pools = positions.length > 0 ? await conn.getMultipleAccountsInfo(positions.map(({ pool }) => pool)) : [];
   const arrays = positions.flatMap(({ pool, tickLower, tickUpper }, i) => {
     const state = { tickSpacing: pools[i]!.data.readUInt16LE(CLMM_POOL.tickSpacing) };
     return [tickLower, tickUpper].map((tick) => tickArray({ address: pool, state }, tick).toBase58());
   });
   return { positions, arrays: new Set(arrays) };
+}
+
+type MarginData = Parameters<typeof positionMintsOf>[0];
+
+/**
+ * Every margin account on the fork. A fork answers a scan of a program by asking its mainnet upstream too, and an upstream
+ * can refuse every scan (the hosted fork's did on 2026-12-15, which stopped its deploy): then the fork's own accounts are
+ * listed with surfpool's `surfnet_exportSnapshot`, and the margins picked out by owner and discriminator.
+ */
+export async function marginAccounts(conn: Connection): Promise<MarginData[]> {
+  const program = programAs(conn, Keypair.generate());
+  try {
+    const all: { account: MarginData }[] = await (program.account as any).marginAccount.all();
+    return all.map(({ account }) => account);
+  } catch (scanError) {
+    const response = await fetch(conn.rpcEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "surfnet_exportSnapshot", params: [] }),
+    });
+    const body = (await response.json()) as { result?: { value: Record<string, { owner: string; data: string }> }; error?: { message: string } };
+    if (!body.result) throw new Error(`no margin accounts: the scan failed (${(scanError as Error).message}) and so did the fork's snapshot (${body.error?.message ?? response.status})`);
+    const owner = program.programId.toBase58();
+    const idlAccount = program.idl.accounts?.find(({ name }) => name === "marginAccount" || name === "MarginAccount");
+    if (!idlAccount) throw new Error("the core's IDL has no MarginAccount");
+    const discriminator = Buffer.from(idlAccount.discriminator);
+    return Object.values(body.result.value).flatMap((account) => {
+      if (account?.owner !== owner) return [];
+      const data = Buffer.from(account.data, "base64");
+      if (!data.subarray(0, discriminator.length).equals(discriminator)) return [];
+      return [program.coder.accounts.decode(idlAccount.name, data) as MarginData];
+    });
+  }
 }
 
 /** A CLMM pool's account from mainnet, with what the fork's own positions in it add: their liquidity, and their ticks' bits. */
