@@ -51,8 +51,14 @@ fn the_deploy_config_lists_exactly_the_launch_markets() {
     let tokens = [("jup", feeds::JUP_MINT), ("usdc", feeds::USDC_MINT), ("usdt", feeds::USDT_MINT), ("wsol", feeds::SOL_MINT)];
     for (name, mint) in tokens.map(|(name, mint)| (name, mint.to_string())).iter().map(|(name, mint)| (*name, mint.as_str())).chain(stocks) {
         assert_eq!(assets[name]["mint"].as_str(), Some(mint), "{name}");
-        assert!(assets[name]["oracle"]["coingecko"].is_object(), "{name} is priced from CoinGecko");
+        let (oracle, by_pyth) = (&assets[name]["oracle"], ["usdc", "usdt", "wsol"].contains(&name));
+        let quote_only = oracle["coingecko"]["quoteOnly"].as_bool() == Some(true);
+        assert_eq!(oracle["coingecko"].is_object() && !quote_only, !by_pyth, "{name}: Pyth or CoinGecko prices it");
+        let pyth = if quote_only { &oracle["coingecko"]["reference"] } else { oracle };
+        assert_eq!(pyth["pyth"].is_string(), by_pyth, "{name}: a Pyth feed prices it");
     }
+    // The stocks' pools trade against USDC, and their check values it by a feed the keeper posts.
+    assert_eq!(names(assets, |a| a["oracle"]["coingecko"]["quoteOnly"].as_bool() == Some(true)), ["usdc"]);
     for (name, _) in stocks {
         assert_eq!(assets[name]["oracle"]["coingecko"]["pool"].as_bool(), Some(true), "{name}'s price is checked against its pool");
         assert_eq!(assets[name]["weightBps"].as_u64(), Some(8_500), "{name} counts at 85%: its market can be shut while it trades here");
