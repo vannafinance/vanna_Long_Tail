@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BN } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
-import { USDC, WIF } from "../config/solana";
+import { JUP, USDC } from "../config/solana";
 import { Limits, Position } from "./health";
 import { depositWorth, impermanentLoss, liquidationChange, previewOf, UnitPrices } from "./preview";
 
@@ -62,22 +62,22 @@ test("a preview shows the equity, the loan, the health it leaves and the price t
   const preview = previewOf({
     equityUsd: 100,
     borrowedUsd: 200,
-    after: [liquidity, position(2, false, WIF.mint), position(2, false), position(200, true)],
+    after: [liquidity, position(2, false, JUP.mint), position(2, false), position(200, true)],
     liquidity,
     limits: LIMITS,
-    quote: { mints: [WIF.mint, USDC.mint], amounts: [new BN(148), new BN(148)] },
+    quote: { mints: [JUP.mint, USDC.mint], amounts: [new BN(148), new BN(148)] },
     prices: PRICES,
     volatile: 0,
-    symbols: ["WIF", "USDC"],
+    symbols: ["JUP", "USDC"],
     volatilePriceUsd: 0.5,
   });
   assert.deepEqual([preview.equityUsd, preview.borrowedUsd, preview.lpUsd, preview.idleUsd], [100, 200, 296, 4]);
   near(preview.healthFactor, 1.5);
   near(preview.leverage, 3);
-  // The liquidity follows the square root of WIF's price and the WIF left over follows the price: 296√x + 2x + 2 = 220.
+  // The liquidity follows the square root of JUP's price and the JUP left over follows the price: 296√x + 2x + 2 = 220.
   const x = ((-296 + Math.sqrt(296 ** 2 + 4 * 2 * 218)) / 4) ** 2;
-  assert.ok(preview.liquidation!.mint.equals(WIF.mint));
+  assert.ok(preview.liquidation!.mint.equals(JUP.mint));
   near(preview.liquidation!.priceUsd, 0.5 * x);
   near(preview.liquidation!.changePct, (x - 1) * 100, 1e-4);
-  assert.match(preview.impermanentLoss.note, /if WIF halves against USDC, this liquidity is worth 5\.7% less/);
+  assert.match(preview.impermanentLoss.note, /if JUP halves against USDC, this liquidity is worth 5\.7% less/);
 });

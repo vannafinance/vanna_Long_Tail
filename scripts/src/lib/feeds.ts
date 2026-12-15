@@ -3,9 +3,11 @@
  * prices are posted in. The deploy opens the feeds with this and the keeper posts to them.
  */
 import * as anchor from "@coral-xyz/anchor";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { getScaledUiAmountConfig, TOKEN_2022_PROGRAM_ID, unpackMint } from "@solana/spl-token";
+import { AccountInfo, Connection, PublicKey } from "@solana/web3.js";
 import { PoolEntry } from "../config/pools";
 import { PoolType } from "../config/solana";
+import { CoinGecko } from "./coingecko";
 import { priceFeedPda } from "./pda";
 import { readPool } from "./pools";
 
@@ -43,6 +45,34 @@ export function usdE9(price: string): bigint {
   const shift = PRICE_DECIMALS - fraction.length + Number(exponent);
   const digits = BigInt(whole + fraction);
   return shift >= 0 ? digits * 10n ** BigInt(shift) : digits / 10n ** BigInt(-shift);
+}
+
+/**
+ * How many tokens a wallet shows for each one the chain counts. An issuer raises it when a stock pays a dividend or splits
+ * (Token-2022's `ScaledUiAmount`). A market lists the price of a token as shown; a pool, and CoinGecko's on-chain price,
+ * that of a token as counted, which is this many times as much. 1 for any other mint.
+ */
+export function shownPerToken(mint: PublicKey, account: AccountInfo<Buffer> | null, now: number): number {
+  if (!account?.owner.equals(TOKEN_2022_PROGRAM_ID)) return 1;
+  const scaled = getScaledUiAmountConfig(unpackMint(mint, account, TOKEN_2022_PROGRAM_ID));
+  if (!scaled) return 1;
+  return now >= Number(scaled.newMultiplierEffectiveTimestamp) ? scaled.newMultiplier : scaled.multiplier;
+}
+
+/**
+ * CoinGecko's price of each mint, per token as the chain counts them. The on-chain price comes first; now and then the API
+ * has none for a token, USDC included, and its market price then stands in. A mint with neither is left out.
+ */
+export async function fetchPrices(coingecko: Pick<CoinGecko, "tokenPrices" | "marketPrices">, conn: Connection, mints: readonly PublicKey[], now: number): Promise<Map<string, string>> {
+  const prices = new Map(await coingecko.tokenPrices(mints));
+  const missing = mints.filter((mint) => !prices.has(mint.toBase58()));
+  if (missing.length === 0) return prices;
+  const [market, accounts] = await Promise.all([coingecko.marketPrices(missing).catch(() => new Map<string, number>()), conn.getMultipleAccountsInfo(missing)]);
+  for (const [i, mint] of missing.entries()) {
+    const shown = market.get(mint.toBase58());
+    if (shown !== undefined) prices.set(mint.toBase58(), (shown * shownPerToken(mint, accounts[i], now)).toFixed(12));
+  }
+  return prices;
 }
 
 /** A mint's `PriceFeed`, as the oracle stores it. */

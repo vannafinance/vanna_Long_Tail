@@ -8,20 +8,19 @@ import { before, test } from "node:test";
 import { BN } from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, Keypair, PublicKey } from "@solana/web3.js";
 import { loadPools } from "../config/pools";
-import { POPCAT, runStartupChecks, Token, tokenByMint, USDC, WIF, WSOL } from "../config/solana";
+import { runStartupChecks, Token, tokenByMint, USDC, WSOL } from "../config/solana";
 import { LENDING } from "../devnet/lending";
 import { agentAs, chainTime, programAs } from "../lib/chain";
 import { ata, tokenBalance } from "../lib/cli";
-import { CoinGecko } from "../lib/coingecko";
 import { lpAssetsOf } from "../lib/config";
-import { fetchPriceFeed } from "../lib/feeds";
+import { fetchPriceFeed, fetchPrices } from "../lib/feeds";
 import { readPool } from "../lib/pools";
 import { sendV0 } from "../lib/send";
 import { LiquidityIxs, Pair, RaydiumLp } from "../lp/raydium";
 import { fetchPositions } from "../margin/health";
 import { executeIx } from "../margin/instructions";
 import { closeOut } from "../margin/liquidate";
-import { adapters, admin, balance, cfg, conn, ctxOf, freshPrices, fund, movePrice, newWallet, openMargin, printTransaction, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
+import { adapters, admin, balance, cfg, coingecko, conn, ctxOf, freshPrices, fund, moveSol, newWallet, openMargin, printTransaction, quietly, refused, restorePrices, SLIPPAGE_BPS, units } from "./harness";
 import { syncPoolsOnFork } from "./pools";
 import { forkRouter } from "./swaps";
 
@@ -42,7 +41,7 @@ before(async () => {
   await fund(admin.publicKey, USDC, 100_000);
   await quietly(() => LENDING["supply-liquidity"](ctxOf(admin, { asset: "usdc", amount: "20000" })));
   await syncPoolsOnFork(conn);
-  usd = await new CoinGecko().tokenPrices([WIF, WSOL, USDC, POPCAT, ...LISTED.flatMap(({ lp }) => lp.tokens.map((name) => ({ mint: new PublicKey(cfg.assets[name].mint) })))].map(({ mint }) => mint));
+  usd = await fetchPrices(coingecko, conn, [WSOL, USDC, ...LISTED.flatMap(({ lp }) => lp.tokens.map((name) => ({ mint: new PublicKey(cfg.assets[name].mint) })))].map(({ mint }) => mint), await chainTime(conn));
 });
 
 const inUsd = (token: Token, dollars: number) => Number((dollars / Number(usd.get(token.mint.toBase58()))).toFixed(token.decimals));
@@ -135,7 +134,7 @@ for (const { name, mint, lp: { pool: address, tokens: names } } of LISTED) {
   });
 }
 
-for (const name of ["wif-sol-lp", "ray-usdc-lp", "sol-usdc-lp"]) {
+for (const { name } of LISTED) {
   test(`leverage, ${name}: 100 USDC opens 3x in one call and closes back to USDC; 3.1x is refused`, async () => {
     await freshPrices();
     await syncPoolsOnFork(conn);
@@ -166,12 +165,12 @@ for (const name of ["wif-sol-lp", "ray-usdc-lp", "sol-usdc-lp"]) {
 
 test("the value of an LP token does not follow a large swap in its pool", async () => {
   await freshPrices(true);
-  const { name, mint } = LISTED.find((asset) => asset.name === "wif-sol-lp")!;
+  const { name, mint } = LISTED.find((asset) => asset.name === "sol-usdc-lp")!;
   const pool = poolOf(name);
   const { margin, deposit, lp } = await openMargin(direct());
-  await deposit(WIF, inUsd(WIF, 50));
+  await deposit(USDC, inUsd(USDC, 50));
   await deposit(WSOL, inUsd(WSOL, 50));
-  await lp.add({ marginAccount: margin, pool, amountB: units(WSOL, inUsd(WSOL, 40)), slippageBps: SLIPPAGE_BPS });
+  await lp.add({ marginAccount: margin, pool, amountA: units(WSOL, inUsd(WSOL, 40)), slippageBps: SLIPPAGE_BPS });
   const read = async () => {
     const { mints, vaults } = readPool(await conn.getAccountInfo(pool))!;
     const sol = await tokenBalance(conn, vaults[mints.findIndex((own) => own.equals(WSOL.mint))]);
@@ -180,7 +179,7 @@ test("the value of an LP token does not follow a large swap in its pool", async 
   const before = await read();
   const whale = await newWallet();
   await fund(whale.publicKey, WSOL, before.sol / 2 / 1e9);
-  const quote = (await adapters.raydium.quote({ inputMint: WSOL.mint, outputMint: WIF.mint, amountIn: new BN(Math.round(before.sol / 2).toString()), owner: whale.publicKey }))!;
+  const quote = (await adapters.raydium.quote({ inputMint: WSOL.mint, outputMint: USDC.mint, amountIn: new BN(Math.round(before.sol / 2).toString()), owner: whale.publicKey }))!;
   await sendV0(conn, whale, (await adapters.raydium.buildSwapIxs(quote, whale.publicKey)).ixs);
   const after = await read();
   const [value, spot] = [after.value / before.value - 1, after.sol / before.sol - 1];
@@ -200,22 +199,22 @@ test("a pool without an LP token is for swaps only", async () => {
 });
 
 test("a price crash: taking liquidity out and repaying works under 1.45, and a liquidator takes the LP tokens and redeems them", async () => {
-  const pool = poolOf("popcat-sol-lp");
-  const { mint } = LISTED.find(({ name }) => name === "popcat-sol-lp")!;
+  const pool = poolOf("sol-usdc-lp");
+  const { mint } = LISTED.find(({ name }) => name === "sol-usdc-lp")!;
   try {
     await freshPrices(true);
     const { margin, deposit, run, client, lp, health } = await leveraged(pool);
     const target = { marginAccount: margin, pool, slippageBps: SLIPPAGE_BPS };
     const opened = await health();
     await deposit(WSOL, 0.02);
-    /** Moves POPCAT so that the health factor lands on `hf`: liquidity is worth the square root of one token's price. */
+    /** Moves SOL so that the health factor lands on `hf`: liquidity is worth the square root of one token's price. */
     let factor = 1;
     const crashTo = async (hf: number) => {
       for (let i = 0; i < 5; i++) {
         const now = (await health()).hf;
         if (Math.abs(now - hf) < 0.004) return;
         factor *= (hf / now) ** 2;
-        await movePrice(POPCAT, factor);
+        await moveSol(factor);
       }
       const now = (await health()).hf;
       assert.ok(Math.abs(now - hf) < 0.01, `${now}, not ${hf}`);
@@ -224,10 +223,10 @@ test("a price crash: taking liquidity out and repaying works under 1.45, and a l
     const low = await health();
     await lp.remove({ ...target, bps: 2_000 });
     const removed = await health();
-    console.log(`  opened at ${opened.hf.toFixed(4)}; POPCAT ${((factor - 1) * 100).toFixed(1)}%: ${low.hf.toFixed(4)}, after taking a fifth out ${removed.hf.toFixed(4)}`);
+    console.log(`  opened at ${opened.hf.toFixed(4)}; SOL ${((factor - 1) * 100).toFixed(1)}%: ${low.hf.toFixed(4)}, after taking a fifth out ${removed.hf.toFixed(4)}`);
     assert.ok(Math.abs(removed.hf - low.hf) < 0.01);
     // A swap costs its fee, so under the borrow line it is refused. Money brought in can always repay.
-    await refused(client.swap({ marginAccount: margin, inputMint: POPCAT.mint, outputMint: USDC.mint, amountIn: units(POPCAT, inUsd(POPCAT, 5)), slippageBps: 1_000 }), /HealthTooLow/);
+    await refused(client.swap({ marginAccount: margin, inputMint: WSOL.mint, outputMint: USDC.mint, amountIn: units(WSOL, inUsd(WSOL, 5)), slippageBps: 1_000 }), /HealthTooLow/);
     await deposit(USDC, 10);
     await run("repay-from-margin", { asset: "usdc", amount: "10" });
     assert.ok((await health()).hf > removed.hf);
@@ -246,10 +245,10 @@ test("a price crash: taking liquidity out and repaying works under 1.45, and a l
     assert.deepEqual([after.debtUsd, after.positions.length], [0, 0]);
 
     const out = await raydium.quoteRemove({ pool, owner: admin.publicKey, bps: 10_000, slippageBps: SLIPPAGE_BPS });
-    const before = await balance(admin.publicKey, POPCAT);
+    const before = await balance(admin.publicKey, WSOL);
     await send(admin, raydium.buildRemove(out, admin.publicKey));
-    console.log(`  POPCAT ${((factor - 1) * 100).toFixed(1)}%: closed out, and the liquidator's ${lpTokens} LP tokens paid ${out.amounts.join(" + ")}`);
-    assert.ok((await balance(admin.publicKey, POPCAT)) > before);
+    console.log(`  SOL ${((factor - 1) * 100).toFixed(1)}%: closed out, and the liquidator's ${lpTokens} LP tokens paid ${out.amounts.join(" + ")}`);
+    assert.ok((await balance(admin.publicKey, WSOL)) > before);
   } finally {
     await restorePrices();
   }
@@ -257,12 +256,12 @@ test("a price crash: taking liquidity out and repaying works under 1.45, and a l
 
 test("a stale price stops a margin's calls while it owes something, and not a repayment", async () => {
   await freshPrices(true);
-  const { margin, lp, run, deposit } = await leveraged(poolOf("wif-sol-lp"), 2);
-  const { updatedAt, config } = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), WIF.mint))!;
+  const { margin, lp, run, deposit } = await leveraged(poolOf("sol-usdc-lp"), 2);
+  const { updatedAt, config } = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), WSOL.mint))!;
   while ((await chainTime(conn)) <= updatedAt + config.maxStalenessS) await new Promise((resolve) => setTimeout(resolve, 2_000));
-  const target = { marginAccount: margin, pool: poolOf("wif-sol-lp"), slippageBps: SLIPPAGE_BPS };
+  const target = { marginAccount: margin, pool: poolOf("sol-usdc-lp"), slippageBps: SLIPPAGE_BPS };
   await refused(lp.remove({ ...target, bps: 5_000 }), /PriceStale/);
-  await refused(lp.add({ ...target, amountB: units(WSOL, 0.001) }), /PriceStale/);
+  await refused(lp.add({ ...target, amountA: units(WSOL, 0.001) }), /PriceStale/);
   // The owner can still bring money in and pay with it.
   const before = await balance(margin, USDC);
   await deposit(USDC, 5);

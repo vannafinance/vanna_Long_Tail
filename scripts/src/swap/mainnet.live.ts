@@ -16,7 +16,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { loadPools, PoolEntry } from "../config/pools";
-import { BOME, DEX_PROGRAMS, JUP, POPCAT, RAY, runStartupChecks, Token, tokenByMint, USDC, WIF, WSOL } from "../config/solana";
+import { DEX_PROGRAMS, JUP, runStartupChecks, Token, tokenByMint, USDC, WSOL, X_STOCKS } from "../config/solana";
 import { ata } from "../lib/cli";
 import { mainnetConnection } from "../lib/env";
 import { JupiterAdapter } from "./jupiter";
@@ -40,7 +40,7 @@ before(async () => {
 /** Runs `swaps` after wrapping `LAMPORTS`, and returns what the owner's `output` account gains over the last one. */
 async function simulate(swaps: SwapInstructions[], output: Token): Promise<bigint> {
   const wsol = ata(owner, WSOL.mint);
-  const account = ata(owner, output.mint);
+  const account = ata(owner, output.mint, output.tokenProgram);
   const ixs: TransactionInstruction[] = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
     createAssociatedTokenAccountIdempotentInstruction(owner, wsol, owner, WSOL.mint),
@@ -117,12 +117,12 @@ test("raydium cpmm, a small SOL/USDC pool", async () => {
   await roundTrip(new RaydiumAdapter(conn, [entry]), USDC);
 });
 
-for (const token of [BOME, WIF, JUP, POPCAT, RAY, USDC]) {
+for (const token of [...X_STOCKS, JUP, USDC]) {
   test(`jupiter, ${token.symbol}`, () => roundTrip(new JupiterAdapter(), token));
 }
 
 const router = createRouter(conn, { timeoutMs: 15_000 });
-for (const { mint, symbol } of [BOME, WIF, JUP, POPCAT, RAY]) {
+for (const { mint, symbol } of [...X_STOCKS, JUP]) {
   test(`the router compares every venue for ${symbol} against USDC, both ways`, async () => {
     const buy = await router.route({ inputMint: USDC.mint, outputMint: mint, amountIn: new BN(10_000_000), owner });
     const sell = await router.route({ inputMint: mint, outputMint: USDC.mint, amountIn: buy.best!.minOut, owner });

@@ -1,6 +1,6 @@
 /**
  * A margin's liquidity in the pools of the config's LP tokens, and the two leveraged flows. `--pool` is an LP token's name
- * in `config/fork.json` (`wif-sol-lp`) or the pool's address.
+ * in `config/fork.json` (`sol-usdc-lp`) or the pool's address.
  */
 import { PublicKey } from "@solana/web3.js";
 import { tokenByMint } from "../config/solana";

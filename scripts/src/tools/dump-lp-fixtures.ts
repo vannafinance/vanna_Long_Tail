@@ -11,12 +11,13 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { DEX_PROGRAMS, PoolType, TOKENS } from "../config/solana";
+import { DEX_PROGRAMS, PoolType } from "../config/solana";
 import { log, REPO_DIR } from "../lib/chain";
 import { CoinGecko } from "../lib/coingecko";
 import { mainnetConnection } from "../lib/env";
 import { usdE9 } from "../lib/feeds";
 import { readPool } from "../lib/pools";
+import { FIXTURE_TOKENS } from "./fixture-tokens";
 
 const OUT = path.join(REPO_DIR, "tests", "fixtures", "lp");
 
@@ -60,9 +61,9 @@ async function main(): Promise<void> {
     log(poolType, `${elf.length} bytes of code`);
   }
   const keys = new Map<string, PublicKey>();
-  for (const key of TOKENS.map((t) => t.mint)) keys.set(key.toBase58(), key);
+  for (const key of FIXTURE_TOKENS.map((t) => t.mint)) keys.set(key.toBase58(), key);
   for (const pool of POOLS) for (const key of await accountsOf(conn, pool)) keys.set(key.toBase58(), key);
-  const prices = await new CoinGecko().tokenPrices(TOKENS.map((t) => t.mint));
+  const prices = await new CoinGecko().tokenPrices(FIXTURE_TOKENS.map((t) => t.mint));
   const list = [...keys.values()];
   const { context, value } = await conn.getMultipleAccountsInfoAndContext(list);
   for (const file of fs.readdirSync(OUT)) if (file.endsWith(".acct")) fs.unlinkSync(path.join(OUT, file));
@@ -76,7 +77,7 @@ async function main(): Promise<void> {
     saved += 1;
   });
   const time = (await conn.getBlockTime(context.slot)) ?? Math.floor(Date.now() / 1000);
-  const rows = TOKENS.map(({ symbol, mint }) => {
+  const rows = FIXTURE_TOKENS.map(({ symbol, mint }) => {
     const price = prices.get(mint.toBase58());
     if (!price) throw new Error(`no price for ${symbol}`);
     return `    ("${mint.toBase58()}", ${usdE9(price)}), // ${symbol}`;

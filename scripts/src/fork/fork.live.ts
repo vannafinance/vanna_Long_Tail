@@ -8,7 +8,7 @@ import * as anchor from "@coral-xyz/anchor";
 import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { ComputeBudgetProgram, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { loadPools } from "../config/pools";
-import { BOME, JUP, POPCAT, RAY, runStartupChecks, Token, tokenByMint, TOKENS, USDC, WIF, WSOL } from "../config/solana";
+import { CRCLX, GLDX, JUP, runStartupChecks, SPYX, Token, tokenByMint, TOKENS, USDC, WSOL, X_STOCKS } from "../config/solana";
 import { LENDING } from "../devnet/lending";
 import { MARGIN } from "../devnet/margin";
 import { agentAs, chainTime } from "../lib/chain";
@@ -55,7 +55,7 @@ for (const entry of loadPools()) {
   });
 }
 
-for (const token of [BOME, WIF, JUP, POPCAT, RAY]) {
+for (const token of [...X_STOCKS, JUP]) {
   test(`jupiter: a wallet swaps ${token.symbol} and USDC both ways`, async () => {
     await swapFromWallet(adapters.jupiter, USDC, token, units(USDC, 5));
     const worthIn = await adapters.jupiter.quote({ inputMint: USDC.mint, outputMint: token.mint, amountIn: units(USDC, 5), owner: admin.publicKey });
@@ -74,7 +74,7 @@ test("a swap that would pay less than its minimum fails, in every pool", async (
 test("the router picks the highest output and skips a venue that hangs", async () => {
   const hung: SwapAdapter = { venue: "titan", quote: () => new Promise(() => {}), buildSwapIxs: () => assert.fail("never quoted") };
   const router = new SwapRouter({ adapters: [...Object.values(adapters), hung], timeoutMs: 10_000 });
-  const { best, all, dropped } = await router.route({ inputMint: WIF.mint, outputMint: USDC.mint, amountIn: units(WIF, 50), owner: admin.publicKey });
+  const { best, all, dropped } = await router.route({ inputMint: SPYX.mint, outputMint: USDC.mint, amountIn: units(SPYX, 0.02), owner: admin.publicKey });
   assert.ok(best && all.length >= 2 && all.every((quote) => quote.outAmount.lte(best.outAmount)));
   assert.deepEqual(dropped, [{ venue: "titan", reason: "no answer in 10000 ms" }]);
 });
@@ -91,7 +91,7 @@ test("a liquidation asks Jupiter, then Titan, then Raydium", async () => {
     buildSwapIxs: (quote, owner, payer) => adapter.buildSwapIxs(quote, owner, payer),
   });
   const titan: SwapAdapter = { venue: "titan", quote: async () => null, buildSwapIxs: () => assert.fail("never quoted") };
-  const request = { inputMint: WIF.mint, outputMint: USDC.mint, amountIn: units(WIF, 50), owner: admin.publicKey };
+  const request = { inputMint: SPYX.mint, outputMint: USDC.mint, amountIn: units(SPYX, 0.02), owner: admin.publicKey };
   const route = (jupiterWorks: boolean) =>
     forkRouter(conn, { adapters: [watch(adapters.raydium, true), watch(titan, false), watch(adapters.jupiter, jupiterWorks)] }).route(request, "liquidation");
   assert.equal((await route(true)).best?.venue, "jupiter");
@@ -102,11 +102,11 @@ test("a liquidation asks Jupiter, then Titan, then Raydium", async () => {
 });
 
 for (const venue of ["raydium", "jupiter"] as const) {
-  test(`margin: BOME to USDC, then USDC to WIF and RAY, through ${venue}`, async () => {
+  test(`margin: SPYx to USDC, then USDC to GLDx and CRCLx, through ${venue}`, async () => {
     await freshPrices();
     const router = forkRouter(conn, { adapters: [adapters[venue]] });
     const { margin, deposit, run, client, health } = await openMargin(router);
-    await deposit(BOME, 100_000);
+    await deposit(SPYX, 0.1);
     await run("borrow", { asset: "usdc", amount: "20" });
     const swap = async (input: Token, output: Token, amount: number) => {
       const { best: quote } = await router.route({ inputMint: input.mint, outputMint: output.mint, amountIn: units(input, amount), slippageBps: SLIPPAGE_BPS, owner: margin });
@@ -119,9 +119,9 @@ for (const venue of ["raydium", "jupiter"] as const) {
       assert.ok(hf >= 1.45, `health factor ${hf}`);
       await printTransaction(`${venue}: ${amount} ${input.symbol} to ${output.symbol}, health factor ${hf.toFixed(4)}`, signature, margin);
     };
-    await swap(BOME, USDC, 20_000);
-    await swap(USDC, WIF, 5);
-    await swap(USDC, RAY, 5);
+    await swap(SPYX, USDC, 0.015);
+    await swap(USDC, GLDX, 5);
+    await swap(USDC, CRCLX, 5);
   });
 }
 
@@ -149,22 +149,22 @@ test("margin: a swap that would leave the health factor under 1.45 fails", async
 test("margin: only a registered program runs, only the margin is paid, and the pool holds the swap to its minimum", async () => {
   await freshPrices();
   const { wallet, margin, program, deposit } = await openMargin();
-  await deposit(WIF, 100);
-  const quote = (await adapters.raydium.quote({ inputMint: WIF.mint, outputMint: WSOL.mint, amountIn: units(WIF, 10), owner: margin }))!;
+  await deposit(WSOL, 1);
+  const quote = (await adapters.raydium.quote({ inputMint: WSOL.mint, outputMint: USDC.mint, amountIn: units(WSOL, 0.1), owner: margin }))!;
   const execute = async (minOut: anchor.BN, change: (swap: TransactionInstruction) => Partial<TransactionInstruction> = () => ({})) => {
     const { ixs, swap } = await adapters.raydium.buildSwapIxs({ ...quote, minOut }, margin, wallet.publicKey);
     const call = new TransactionInstruction({ programId: swap.programId, keys: swap.keys, data: swap.data, ...change(swap) });
-    const openOwn = createAssociatedTokenAccountIdempotentInstruction(wallet.publicKey, ata(wallet.publicKey, WSOL.mint), wallet.publicKey, WSOL.mint);
-    const ix = await executeIx({ program, owner: wallet.publicKey, margin }, call, { priced: [WIF.mint, WSOL.mint] });
+    const openOwn = createAssociatedTokenAccountIdempotentInstruction(wallet.publicKey, ata(wallet.publicKey, USDC.mint), wallet.publicKey, USDC.mint);
+    const ix = await executeIx({ program, owner: wallet.publicKey, margin }, call, { priced: [WSOL.mint, USDC.mint] });
     return sendV0(conn, wallet, [...ixs.filter((other) => other !== swap), openOwn, ix]);
   };
   // Orca is a real DEX, but no admin registered it, so it has no integration account.
   await refused(execute(quote.minOut, () => ({ programId: new PublicKey("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc") })), /AccountNotInitialized/);
-  const toOwner = ({ keys }: TransactionInstruction) => ({ keys: keys.map((meta) => (meta.pubkey.equals(ata(margin, WSOL.mint)) ? { ...meta, pubkey: ata(wallet.publicKey, WSOL.mint) } : meta)) });
+  const toOwner = ({ keys }: TransactionInstruction) => ({ keys: keys.map((meta) => (meta.pubkey.equals(ata(margin, USDC.mint)) ? { ...meta, pubkey: ata(wallet.publicKey, USDC.mint) } : meta)) });
   await refused(execute(quote.minOut, toOwner), /InvalidCallAccounts/);
   await refused(execute(quote.outAmount.muln(102).divn(100)), /custom program error: 0x1e/);
   await execute(quote.minOut);
-  assert.ok((await balance(margin, WSOL)) >= BigInt(quote.minOut.toString()));
+  assert.ok((await balance(margin, USDC)) >= BigInt(quote.minOut.toString()));
 });
 
 test("leverage: 100 USDC borrows 200, and not a dollar more", async () => {
@@ -177,42 +177,44 @@ test("leverage: 100 USDC borrows 200, and not a dollar more", async () => {
   await refused(run("borrow", { asset: "usdc", amount: "1" }), /LeverageTooHigh/);
 });
 
-test("3x into POPCAT, then the price falls: new risk stops, repaying still works, and a liquidation follows", async () => {
+test("2.35x into CRCLx, then the price falls: new risk stops, repaying still works, and a liquidation follows", async () => {
   try {
     await freshPrices(true);
     const { wallet, margin, deposit, run, client, health } = await openMargin();
     await deposit(USDC, 100);
-    await run("borrow", { asset: "usdc", amount: "200" });
-    const { best } = await client.swap({ marginAccount: margin, inputMint: USDC.mint, outputMint: POPCAT.mint, amountIn: units(USDC, 300), slippageBps: SLIPPAGE_BPS });
+    await run("borrow", { asset: "usdc", amount: "135" });
+    const { best } = await client.swap({ marginAccount: margin, inputMint: USDC.mint, outputMint: CRCLX.mint, amountIn: units(USDC, 235), slippageBps: SLIPPAGE_BPS });
     const opened = await health();
-    console.log(`  300 USDC to POPCAT on ${best.venue}: ${opened.leverage.toFixed(2)}x, health factor ${opened.hf.toFixed(4)}`);
+    console.log(`  235 USDC to CRCLx on ${best.venue}: ${opened.leverage.toFixed(2)}x, health factor ${opened.hf.toFixed(4)}`);
     assert.ok(opened.hf >= 1.45);
 
     // The pool falls 2% further than CoinGecko, which is within what the oracle accepts: selling into it loses value.
-    await movePrice(POPCAT, 1.38 / opened.hf, (1.38 / opened.hf) * 0.98);
+    await movePrice(CRCLX, 1.38 / opened.hf, (1.38 / opened.hf) * 0.98);
     const low = await health();
-    console.log(`  POPCAT down ${((1 - 1.38 / opened.hf) * 100).toFixed(1)}%: health factor ${low.hf.toFixed(4)}`);
+    console.log(`  CRCLx down ${((1 - 1.38 / opened.hf) * 100).toFixed(1)}%: health factor ${low.hf.toFixed(4)}`);
     assert.ok(low.hf < 1.45 && low.hf > 1.1 && !low.liquidatable && low.maxBorrowUsd === 0);
     await refused(run("borrow", { asset: "usdc", amount: "1" }), /HealthTooLow|LeverageTooHigh/);
-    await refused(run("withdraw-collateral", { asset: "popcat", amount: "1" }), /HealthTooLow/);
-    // Through the pool that fell with the price. Elsewhere POPCAT still has its old price, and under 1.45 a swap is
-    // allowed while it loses no value.
-    const sale = (await adapters.raydium.quote({ inputMint: POPCAT.mint, outputMint: WSOL.mint, amountIn: units(POPCAT, 1_000), owner: margin }))!;
-    await refused(client.swapWith(sale, margin), /HealthTooLow/);
+    await refused(run("withdraw-collateral", { asset: "crclx", amount: "0.01" }), /HealthTooLow/);
+    // Selling CRCLx still works, even into a pool 2% under its price: USDC counts in full and CRCLx at 85%. Buying it back
+    // would lower the health factor, so that is refused.
+    const through = async (from: Token, to: Token, amount: bigint) => (await adapters.raydium.quote({ inputMint: from.mint, outputMint: to.mint, amountIn: new anchor.BN(amount.toString()), owner: margin }))!;
+    await client.swapWith(await through(CRCLX, USDC, (await balance(margin, CRCLX)) / 50n), margin);
+    assert.ok((await health()).hf > low.hf);
+    await refused(client.swapWith(await through(USDC, CRCLX, await balance(margin, USDC)), margin), /HealthTooLow/);
     await refused(liquidate(wallet.publicKey), /PositionHealthy/);
     await deposit(USDC, 10);
     await run("repay-from-margin", { asset: "usdc", amount: "10" });
     const repaid = await health();
     assert.ok(repaid.hf > low.hf);
 
-    await movePrice(POPCAT, ((1.38 / opened.hf) * 1.07) / repaid.hf);
+    await movePrice(CRCLX, ((1.38 / opened.hf) * 1.07) / repaid.hf);
     const under = await health();
-    console.log(`  POPCAT down further: health factor ${under.hf.toFixed(4)}`);
+    console.log(`  CRCLx down further: health factor ${under.hf.toFixed(4)}`);
     assert.ok(under.hf <= 1.1 && under.liquidatable);
-    await fund(admin.publicKey, POPCAT, 0);
+    await fund(admin.publicKey, CRCLX, 0);
     await liquidate(wallet.publicKey);
-    assert.equal(await balance(margin, POPCAT), 0n);
-    assert.ok((await balance(admin.publicKey, POPCAT)) > 0n);
+    assert.equal(await balance(margin, CRCLX), 0n);
+    assert.ok((await balance(admin.publicKey, CRCLX)) > 0n);
     assert.equal((await health()).debtUsd, 0);
   } finally {
     await restorePrices();
@@ -231,31 +233,31 @@ test("prices: the keeper posts every one, and a manipulated pool pauses its feed
       assert.equal(feedState(feed!, now), "live");
     }
     const { deposit, run } = await openMargin();
-    await deposit(WIF, 500);
+    await deposit(SPYX, 0.1);
     await run("borrow", { asset: "usdc", amount: "5" });
 
-    await movePrice(WIF, 1, 1.1);
-    const paused = (await fetchPriceFeed(oracle, WIF.mint))!;
+    await movePrice(SPYX, 1, 1.1);
+    const paused = (await fetchPriceFeed(oracle, SPYX.mint))!;
     assert.deepEqual([paused.paused, paused.pauseReason], [true, "poolDeviation"]);
     await refused(run("borrow", { asset: "usdc", amount: "5" }), /PricePaused/);
-    await refused(run("withdraw-collateral", { asset: "wif", amount: "1" }), /PricePaused/);
+    await refused(run("withdraw-collateral", { asset: "spyx", amount: "0.001" }), /PricePaused/);
     await run("repay-from-margin", { asset: "usdc", amount: "1" });
-    await deposit(WIF, 1);
+    await deposit(SPYX, 0.001);
   } finally {
     await restorePrices();
   }
-  assert.equal((await fetchPriceFeed(oracle, WIF.mint))!.paused, false);
+  assert.equal((await fetchPriceFeed(oracle, SPYX.mint))!.paused, false);
 });
 
 test("prices: a stale one blocks a borrow and not a repayment", async () => {
   await freshPrices(true);
   const { deposit, run } = await openMargin();
-  await deposit(WIF, 500);
+  await deposit(SPYX, 0.1);
   await run("borrow", { asset: "usdc", amount: "5" });
-  const { updatedAt, config } = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), WIF.mint))!;
+  const { updatedAt, config } = (await fetchPriceFeed(agentAs(conn, admin, "vanna_oracle"), SPYX.mint))!;
   while ((await chainTime(conn)) <= updatedAt + config.maxStalenessS) await new Promise((resolve) => setTimeout(resolve, 2_000));
   await refused(run("borrow", { asset: "usdc", amount: "5" }), /PriceStale/);
-  await refused(run("withdraw-collateral", { asset: "wif", amount: "1" }), /PriceStale/);
+  await refused(run("withdraw-collateral", { asset: "spyx", amount: "0.001" }), /PriceStale/);
   await run("repay-from-margin", { asset: "usdc", amount: "1" });
-  await deposit(WIF, 1);
+  await deposit(SPYX, 0.001);
 });

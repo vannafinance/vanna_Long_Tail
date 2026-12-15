@@ -1,79 +1,112 @@
 [
   {
-    "mint": "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82",
-    "symbol": "BOME",
-    "updatedAt": "2026-12-11T13:21:10.040Z",
-    "poolType": "amm_v4",
-    "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "pool": "DSUvc5qf5LJHHV5e2tD184ixotSnCnwj7i4jJa4Xsrmt",
-    "quoteMint": "So11111111111111111111111111111111111111112",
-    "reserveUsd": 7960846,
-    "thinSideUsd": 3970894
+    "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+    "symbol": "GLDx",
+    "updatedAt": "2026-12-15T09:40:30.604Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "78ReVNMLGRWmjtf2HmBoHUe2pRcsctXTTbxJnbhchyze",
+    "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "reserveUsd": 608687,
+    "thinSideUsd": 72160
   },
   {
-    "mint": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
-    "symbol": "WIF",
-    "updatedAt": "2026-12-11T13:21:16.287Z",
-    "poolType": "amm_v4",
-    "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "pool": "EP2ib6dYdEeqD8MfE2ezHCxX3kP3K2eLKkirfPm5eyMx",
+    "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+    "symbol": "GLDx",
+    "updatedAt": "2026-12-15T09:40:31.263Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "Es6rPCvXsAZvTqykotNp9G1fqfLX6cSnxmZK1aBzMfwK",
     "quoteMint": "So11111111111111111111111111111111111111112",
-    "reserveUsd": 3264937,
-    "thinSideUsd": 1628608
+    "reserveUsd": 8959,
+    "thinSideUsd": 1911
+  },
+  {
+    "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+    "symbol": "SPYx",
+    "updatedAt": "2026-12-15T09:40:39.061Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "6truu3rZuiB9rKQg4VYC3Dt3QwV7DgwGqXrYUcrvnDDE",
+    "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "reserveUsd": 1877902,
+    "thinSideUsd": 867929
+  },
+  {
+    "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+    "symbol": "SPYx",
+    "updatedAt": "2026-12-15T09:40:39.302Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "BS9uyGV6XmNnPkM4f3xgxCdQEaFv7RSKs6fwrpvYHxfL",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "reserveUsd": 296868,
+    "thinSideUsd": 9973
+  },
+  {
+    "mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+    "symbol": "QQQx",
+    "updatedAt": "2026-12-15T09:40:46.430Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "GMjGLWzvK75LPetrgAmdeXnvxc4fUuQPwJxeQqTDU1aG",
+    "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "reserveUsd": 2284668,
+    "thinSideUsd": 917152
+  },
+  {
+    "mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+    "symbol": "QQQx",
+    "updatedAt": "2026-12-15T09:40:46.735Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "B6FEtQdwsq8Wuw4G52pW9WEWEA7ALGfyUgXDRKigDSHH",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "reserveUsd": 40809,
+    "thinSideUsd": 2446
+  },
+  {
+    "mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+    "symbol": "CRCLx",
+    "updatedAt": "2026-12-15T09:40:54.084Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "GYqHjuDzTiw7i52Xv1qohDE6eJr6eSZpsrBVikGZyaFV",
+    "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "reserveUsd": 2216736,
+    "thinSideUsd": 697535
+  },
+  {
+    "mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+    "symbol": "CRCLx",
+    "updatedAt": "2026-12-15T09:40:54.292Z",
+    "poolType": "clmm",
+    "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "pool": "EGxN7NHMGQLwJC89cbfT1VQtgeNRTnfpYbKh88QnMP1F",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "reserveUsd": 540878,
+    "thinSideUsd": 237691
   },
   {
     "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
     "symbol": "JUP",
-    "updatedAt": "2026-12-11T13:21:22.254Z",
+    "updatedAt": "2026-12-15T09:41:01.013Z",
     "poolType": "clmm",
     "program": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
     "pool": "EZVkeboWeXygtq8LMyENHyXdF5wpYrtExRNH9UwB1qYw",
     "quoteMint": "So11111111111111111111111111111111111111112",
-    "reserveUsd": 37630,
-    "thinSideUsd": 17996
-  },
-  {
-    "mint": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr",
-    "symbol": "POPCAT",
-    "updatedAt": "2026-12-11T13:21:28.231Z",
-    "poolType": "amm_v4",
-    "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "pool": "FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo",
-    "quoteMint": "So11111111111111111111111111111111111111112",
-    "reserveUsd": 1933579,
-    "thinSideUsd": 965833
-  },
-  {
-    "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
-    "symbol": "RAY",
-    "updatedAt": "2026-12-11T13:21:34.431Z",
-    "poolType": "amm_v4",
-    "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "pool": "6UmmUiYoBjSrhakAobJw8BvkmJtDVxaeBtbt7rxWo1mg",
-    "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "reserveUsd": 5253581,
-    "thinSideUsd": 2623557
-  },
-  {
-    "mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
-    "symbol": "RAY",
-    "updatedAt": "2026-12-11T13:21:34.834Z",
-    "poolType": "amm_v4",
-    "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "pool": "AVs9TA4nWDzfPJE9gGVNJMVhcQy3V9PGazuz33BfG2RA",
-    "quoteMint": "So11111111111111111111111111111111111111112",
-    "reserveUsd": 2947673,
-    "thinSideUsd": 1470226
+    "reserveUsd": 36243,
+    "thinSideUsd": 17092
   },
   {
     "mint": "So11111111111111111111111111111111111111112",
     "symbol": "wSOL",
-    "updatedAt": "2026-12-11T13:21:40.689Z",
+    "updatedAt": "2026-12-15T09:41:07.715Z",
     "poolType": "amm_v4",
     "program": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
     "pool": "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2",
     "quoteMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "reserveUsd": 9332947,
-    "thinSideUsd": 4663110
+    "reserveUsd": 9207587,
+    "thinSideUsd": 4599799
   }
 ]

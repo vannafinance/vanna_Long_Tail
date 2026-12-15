@@ -2,6 +2,7 @@
 import { BN } from "@coral-xyz/anchor";
 import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { tokenProgramOfMint } from "../config/solana";
 import { ata } from "../lib/cli";
 
 export type Venue = "jupiter" | "titan" | "raydium";
@@ -64,7 +65,8 @@ export function swapInstructions(
   payer: PublicKey,
   { setup = [], lookupTables = [] }: { setup?: TransactionInstruction[]; lookupTables?: PublicKey[] } = {},
 ): SwapInstructions {
-  const openOutput = createAssociatedTokenAccountIdempotentInstruction(payer, ata(owner, quote.outputMint), owner, quote.outputMint);
+  const tokenProgram = tokenProgramOfMint(quote.outputMint);
+  const openOutput = createAssociatedTokenAccountIdempotentInstruction(payer, ata(owner, quote.outputMint, tokenProgram), owner, quote.outputMint, tokenProgram);
   return { ixs: [openOutput, ...setup, swap], swap, lookupTables };
 }
 

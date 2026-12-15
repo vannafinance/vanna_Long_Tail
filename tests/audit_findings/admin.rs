@@ -31,15 +31,15 @@ fn the_deploy_config_lists_exactly_the_launch_markets() {
     let config: Value = serde_json::from_str(DEPLOY_CONFIG).unwrap();
     let assets = &config["assets"];
     let deposited = |a: &Value| a["collateral"].as_bool() == Some(true) && a["deposit"].as_bool() != Some(false);
-    assert_eq!(names(assets, deposited), ["bome", "jup", "popcat", "ray", "usdc", "usdt", "wif", "wsol"], "the collateral allow-list");
-    // The LP tokens of five Raydium pools, which only enter a margin when it adds liquidity.
-    let lp_pools = [
-        ("bome-sol-lp", "DSUvc5qf5LJHHV5e2tD184ixotSnCnwj7i4jJa4Xsrmt"),
-        ("popcat-sol-lp", "FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo"),
-        ("ray-usdc-lp", "6UmmUiYoBjSrhakAobJw8BvkmJtDVxaeBtbt7rxWo1mg"),
-        ("sol-usdc-lp", "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"),
-        ("wif-sol-lp", "EP2ib6dYdEeqD8MfE2ezHCxX3kP3K2eLKkirfPm5eyMx"),
+    let stocks = [
+        ("crclx", "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1"),
+        ("gldx", "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re"),
+        ("qqqx", "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ"),
+        ("spyx", "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W"),
     ];
+    assert_eq!(names(assets, deposited), ["crclx", "gldx", "jup", "qqqx", "spyx", "usdc", "usdt", "wsol"], "the collateral allow-list");
+    // The LP token of one Raydium pool, which only enters a margin when it adds liquidity.
+    let lp_pools = [("sol-usdc-lp", "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2")];
     assert_eq!(names(assets, |a| a["oracle"]["lp"].is_object()), lp_pools.map(|(name, _)| name), "the LP tokens");
     for (name, pool) in lp_pools {
         let (asset, lp) = (&assets[name], &assets[name]["oracle"]["lp"]);
@@ -48,22 +48,14 @@ fn the_deploy_config_lists_exactly_the_launch_markets() {
     }
     assert_eq!(names(assets, |_| true).len(), 8 + lp_pools.len(), "nothing else is registered");
     // A symbol is only a label: the mint is what the deploy registers.
-    let mints = [
-        ("bome", feeds::BOME_MINT),
-        ("jup", feeds::JUP_MINT),
-        ("popcat", feeds::POPCAT_MINT),
-        ("ray", feeds::RAY_MINT),
-        ("usdc", feeds::USDC_MINT),
-        ("usdt", feeds::USDT_MINT),
-        ("wif", feeds::WIF_MINT),
-        ("wsol", feeds::SOL_MINT),
-    ];
-    for (name, mint) in mints {
-        assert_eq!(assets[name]["mint"].as_str(), Some(mint.to_string().as_str()), "{name}");
+    let tokens = [("jup", feeds::JUP_MINT), ("usdc", feeds::USDC_MINT), ("usdt", feeds::USDT_MINT), ("wsol", feeds::SOL_MINT)];
+    for (name, mint) in tokens.map(|(name, mint)| (name, mint.to_string())).iter().map(|(name, mint)| (*name, mint.as_str())).chain(stocks) {
+        assert_eq!(assets[name]["mint"].as_str(), Some(mint), "{name}");
         assert!(assets[name]["oracle"]["coingecko"].is_object(), "{name} is priced from CoinGecko");
     }
-    for name in ["bome", "wif", "popcat", "ray"] {
+    for (name, _) in stocks {
         assert_eq!(assets[name]["oracle"]["coingecko"]["pool"].as_bool(), Some(true), "{name}'s price is checked against its pool");
+        assert_eq!(assets[name]["weightBps"].as_u64(), Some(8_500), "{name} counts at 85%: its market can be shut while it trades here");
     }
     // JUP's deepest pool on Raydium holds too little to check anything with, so Pyth does.
     let jup = &assets["jup"]["oracle"]["coingecko"];

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { BN } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { USDC, WIF } from "../config/solana";
+import { JUP, USDC } from "../config/solana";
 import { ata } from "../lib/cli";
 import { ATLAS, TITAN } from "../protocols/titan";
 import { TitanAdapter } from "./titan";
@@ -11,7 +11,7 @@ const owner = Keypair.generate().publicKey;
 const payer = Keypair.generate().publicKey;
 const stranger = Keypair.generate().publicKey;
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-const request = { inputMint: WIF.mint, outputMint: USDC.mint, amountIn: new BN(1_000_000), slippageBps: 100, owner };
+const request = { inputMint: JUP.mint, outputMint: USDC.mint, amountIn: new BN(1_000_000), slippageBps: 100, owner };
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -22,7 +22,7 @@ function answer({ header = {}, user = owner, out = (amount: number) => Math.floo
   globalThis.fetch = (async (url: string) => {
     const data = Buffer.alloc(30);
     Object.entries({ 0: 42, 1: 2, 20: 1, ...header }).forEach(([at, byte]) => (data[Number(at)] = byte));
-    const keys = [user, user, ATLAS, ata(user, WIF.mint), ata(user, USDC.mint), TOKEN_PROGRAM, TOKEN_PROGRAM, TITAN, TITAN, TITAN, TITAN, stranger, ata(ATLAS, WIF.mint), WIF.mint];
+    const keys = [user, user, ATLAS, ata(user, JUP.mint), ata(user, USDC.mint), TOKEN_PROGRAM, TOKEN_PROGRAM, TITAN, TITAN, TITAN, TITAN, stranger, ata(ATLAS, JUP.mint), JUP.mint];
     const swap = { p: TITAN.toBase58(), a: keys.map((key, i) => ({ p: key.toBase58(), s: i < 2, w: i === 11 })), d: data.toString("base64") };
     const amount = Number(new URL(url).searchParams.get("amount"));
     const quote = { outAmount: out(amount), instructions: [{ p: "ComputeBudget111111111111111111111111111111", a: [], d: "" }, swap], addressLookupTables: [stranger.toBase58()] };
@@ -49,7 +49,7 @@ test("the atlas account a route lacks is opened by the payer", async () => {
   answer();
   const { ixs } = await adapter(false).buildSwapIxs(await adapter().quote(request), owner, payer);
   assert.equal(ixs.length, 3);
-  assert.deepEqual([ixs[1].keys[0].pubkey.toBase58(), ixs[1].keys[1].pubkey.toBase58()], [payer.toBase58(), ata(ATLAS, WIF.mint).toBase58()]);
+  assert.deepEqual([ixs[1].keys[0].pubkey.toBase58(), ixs[1].keys[1].pubkey.toBase58()], [payer.toBase58(), ata(ATLAS, JUP.mint).toBase58()]);
 });
 
 test("the price impact is measured against a much smaller swap", async () => {

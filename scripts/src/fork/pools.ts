@@ -68,7 +68,7 @@ export async function syncPoolsOnFork(conn: Connection): Promise<void> {
 
 /** Copies every account `swaps` write to but `owner`'s own, so the fork has them as they were when the swap was quoted. */
 export async function syncSwapOnFork(conn: Connection, swaps: readonly SwapInstructions[], owner: PublicKey): Promise<void> {
-  const own = [owner, ...TOKENS.map((token) => ata(owner, token.mint))];
+  const own = [owner, ...TOKENS.map((token) => ata(owner, token.mint, token.tokenProgram))];
   const written = swaps.flatMap(({ swap }) => swap.keys.filter((meta) => meta.isWritable).map((meta) => meta.pubkey));
   await copyFromMainnet(conn, written.filter((key) => !own.some((mine) => mine.equals(key))));
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BOME, USDC } from "../config/solana";
+import { SPYX, USDC } from "../config/solana";
 import { healthOf, Limits, Position } from "./health";
 
 const WAD = 10n ** 18n;
@@ -60,7 +60,7 @@ test("a health factor at or under the liquidation line is liquidatable", () => {
 });
 
 test("a paused or stale price stops new risk, and only a stale one stops counting toward a liquidation", () => {
-  const paused = healthOf([held(150), held(50, { mint: BOME.mint, checks: PAUSED }), owed(100)], LIMITS);
+  const paused = healthOf([held(150), held(50, { mint: SPYX.mint, checks: PAUSED }), owed(100)], LIMITS);
   assert.deepEqual([paused.pricesUsable, paused.hf, paused.liquidatable], [false, 1.5, false]);
   const pausedOnly = healthOf([held(200, { checks: PAUSED }), owed(100)], LIMITS);
   assert.deepEqual([pausedOnly.pricesUsable, pausedOnly.maxBorrowUsd, pausedOnly.liquidatable], [false, 0, false]);

@@ -79,6 +79,12 @@ export class CoinGecko {
     return new Map(Object.entries(prices).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   }
 
+  /** CoinGecko's aggregated market price of each mint, of a token as a wallet shows it. */
+  async marketPrices(mints: readonly PublicKey[]): Promise<Map<string, number>> {
+    const body = await this.request(`${this.plan.url}/simple/token_price/solana?contract_addresses=${mints.map((m) => m.toBase58()).join(",")}&vs_currencies=usd&precision=full`);
+    return usdPrices(body);
+  }
+
   /** The CoinGecko id of a mint, found by address and never by symbol. */
   async coinId(mint: PublicKey): Promise<string> {
     const body = await this.request(`${this.plan.url}/coins/solana/contract/${mint.toBase58()}`);
@@ -89,7 +95,7 @@ export class CoinGecko {
   /** The aggregated market price of each CoinGecko id. */
   async simplePrices(ids: readonly string[]): Promise<Map<string, number>> {
     const body = await this.request(`${this.plan.url}/simple/price?ids=${ids.join(",")}&vs_currencies=usd`);
-    return new Map(Object.entries(body).flatMap(([id, price]: [string, any]) => (typeof price?.usd === "number" ? [[id, price.usd]] : [])));
+    return usdPrices(body);
   }
 
   private async onchain(path: string): Promise<any> {
@@ -120,5 +126,7 @@ export class CoinGecko {
     }
   }
 }
+
+const usdPrices = (body: object) => new Map(Object.entries(body).flatMap(([key, price]: [string, any]) => (typeof price?.usd === "number" ? [[key, price.usd]] : [])));
 
 class Fatal extends Error {}

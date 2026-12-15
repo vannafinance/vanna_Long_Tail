@@ -1,5 +1,5 @@
 /**
- * Finds the deepest Raydium pool of each long-tail token, and of SOL/USDC for multi-hop swaps, and writes them to
+ * Finds the deepest Raydium pools of each long-tail token, and of SOL/USDC for multi-hop swaps, and writes them to
  * `config/pools.json`:
  *
  *   npm run find-pools
@@ -10,7 +10,7 @@
  */
 import * as fs from "node:fs";
 import { NoPool, PoolEntry, POOLS_FILE } from "../config/pools";
-import { BOME, JUP, POPCAT, RAY, runStartupChecks, Token, TOKENS, USDC, USDT, WIF, WSOL } from "../config/solana";
+import { JUP, runStartupChecks, Token, TOKENS, USDC, USDT, WSOL, X_STOCKS } from "../config/solana";
 import { log } from "../lib/chain";
 import { CoinGecko, ListedPool } from "../lib/coingecko";
 import { mainnetConnection } from "../lib/env";
@@ -22,9 +22,9 @@ const MAX_PAGES = 10;
 const MIN_THIN_SIDE_USD = 100;
 /** Each token, and for every pool it needs the tokens that one may be quoted in. */
 const SEARCHES: { token: Token; pools: Token[][] }[] = [
-  ...[BOME, WIF, JUP, POPCAT].map((token) => ({ token, pools: [[WSOL, USDC, USDT]] })),
-  // RAY is deepest against USDC; its SOL pool joins it to every other token.
-  { token: RAY, pools: [[USDC], [WSOL]] },
+  // Deepest against USDC; the SOL pool joins each of them to every other token.
+  ...X_STOCKS.map((token) => ({ token, pools: [[USDC], [WSOL]] })),
+  { token: JUP, pools: [[WSOL, USDC, USDT]] },
   { token: WSOL, pools: [[USDC]] },
 ];
 

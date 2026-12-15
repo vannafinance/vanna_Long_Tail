@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as anchor from "@coral-xyz/anchor";
+import { TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
-import { USDC, WIF, WSOL } from "../config/solana";
+import { JUP, SPYX, USDC, WSOL } from "../config/solana";
 import { agentAs } from "../lib/chain";
 import { ORACLE, priceFeedPda } from "../lib/pda";
 import { KeeperOptions, PriceKeeper } from "./keeper";
@@ -52,22 +53,37 @@ async function feedAccount(mint: PublicKey, { pauseReason, pool }: FeedState) {
   return { data, owner: ORACLE, lamports: 1, executable: false, rentEpoch: 0 };
 }
 
+/** A Token-2022 mint whose wallets show `shown` tokens for each one it counts. */
+function scaledMint(shown: number) {
+  const data = Buffer.alloc(226);
+  data[45] = 1;
+  data[165] = 1;
+  data.writeUInt16LE(25, 166);
+  data.writeUInt16LE(56, 168);
+  data.writeDoubleLE(shown, 202);
+  data.writeDoubleLE(shown, 218);
+  return { data, owner: TOKEN_2022_PROGRAM_ID, lamports: 1, executable: false, rentEpoch: 0 };
+}
+
 /** A keeper over stubs: a chain that holds `feeds`, and a CoinGecko that answers `prices`. */
 function setup(mints: PublicKey[], alert?: KeeperOptions["alert"]) {
   const alerts: string[] = [];
   const state = {
     feeds: new Map<string, FeedState>(mints.map((mint) => [mint.toBase58(), {}])),
     prices: new Map(mints.map((mint) => [mint.toBase58(), "1.0"])),
-    market: 1,
+    market: 1 as number | undefined,
+    shown: 1,
     apiDown: false,
     refuse: (_posts: string[]): boolean => false,
     sent: [] as string[][],
+    amounts: [] as bigint[],
   };
   const conn = {
     commitment: "confirmed",
     getMultipleAccountsInfo: async (keys: PublicKey[]) =>
       Promise.all(
         keys.map(async (key) => {
+          if (mints.some((mint) => mint.equals(key))) return scaledMint(state.shown);
           const mint = mints.find((m) => priceFeedPda(m).equals(key));
           const feed = mint && state.feeds.get(mint.toBase58());
           return feed ? feedAccount(mint, feed) : null;
@@ -83,6 +99,7 @@ function setup(mints: PublicKey[], alert?: KeeperOptions["alert"]) {
         .map((ix) => new PublicKey(ix.data.slice(8, 40)).toBase58());
       if (state.refuse(posts)) throw new Error("refused");
       state.sent.push(posts);
+      state.amounts = tx.message.compiledInstructions.filter((ix) => keys[ix.programIdIndex].equals(ORACLE)).map((ix) => Buffer.from(ix.data).readBigUInt64LE(40));
       return "signature";
     },
     confirmTransaction: async () => ({ value: { err: null } }),
@@ -99,8 +116,9 @@ function setup(mints: PublicKey[], alert?: KeeperOptions["alert"]) {
         if (state.apiDown) throw new Error("HTTP 500");
         return state.prices;
       },
+      marketPrices: async (wanted) => new Map(wanted.flatMap((mint) => (state.market === undefined ? [] : [[mint.toBase58(), state.market]]))),
       coinId: async (mint) => mint.toBase58(),
-      simplePrices: async (ids) => new Map(ids.map((id) => [id, state.market])),
+      simplePrices: async (ids) => new Map(ids.flatMap((id) => (state.market === undefined ? [] : [[id, state.market]]))),
     },
   };
   return { keeper: new PriceKeeper(options), alerts, state };
@@ -112,6 +130,20 @@ test("one round posts every mint in one transaction", async () => {
   assert.deepEqual(state.sent, [[USDC.mint.toBase58(), WSOL.mint.toBase58()]]);
   assert.equal(posted.length, 2);
   assert.deepEqual([missed, alerts], [[], []]);
+});
+
+test("a token with no on-chain price is posted at its market price, per token as the chain counts them", async () => {
+  const { keeper, state } = setup([USDC.mint, SPYX.mint]);
+  state.prices.delete(SPYX.mint.toBase58());
+  Object.assign(state, { market: 700, shown: 1.01 });
+  const { missed } = await keeper.round();
+  assert.deepEqual(missed, []);
+  assert.deepEqual(state.sent, [[USDC.mint.toBase58(), SPYX.mint.toBase58()]]);
+  assert.deepEqual(state.amounts, [1_000_000_000n, 707_000_000_000n]);
+
+  Object.assign(state, { market: undefined, sent: [] });
+  assert.deepEqual((await keeper.round()).missed, [{ mint: SPYX.mint, reason: "CoinGecko returned no price" }]);
+  assert.deepEqual(state.sent, [[USDC.mint.toBase58()]]);
 });
 
 test("three missed rounds alert once, and the next post ends it", async () => {
@@ -147,9 +179,10 @@ test("a mint the oracle refuses does not hold up the others", async () => {
 });
 
 test("a mint CoinGecko has no price for is missed, and so is one whose pool cannot be read", async () => {
-  const { keeper, state } = setup([USDC.mint, WSOL.mint, WIF.mint]);
+  const { keeper, state } = setup([USDC.mint, WSOL.mint, JUP.mint]);
   state.prices.delete(WSOL.mint.toBase58());
-  state.feeds.set(WIF.mint.toBase58(), { pool: Keypair.generate().publicKey });
+  state.market = undefined;
+  state.feeds.set(JUP.mint.toBase58(), { pool: Keypair.generate().publicKey });
   const { posted, missed } = await keeper.round();
   assert.deepEqual(posted.map((feed) => feed.mint.toBase58()), [USDC.mint.toBase58()]);
   assert.match(missed.map(({ reason }) => reason).join("; "), /no price; .* is not a pool/);
@@ -174,6 +207,17 @@ test("a gap between CoinGecko's two prices is alerted but still posted", async (
   assert.equal(posted.length, 1);
   assert.equal(alerts.length, 1);
   assert.match(alerts[0], /more than 3% from its market price/);
+});
+
+test("a stock's market price is of a token as wallets show it, and its on-chain price of one as the chain counts it", async () => {
+  const { keeper, alerts, state } = setup([SPYX.mint]);
+  // After a 2 for 1 split: each token counted is two shown, at half the price each.
+  Object.assign(state, { market: 0.5, shown: 2 });
+  await keeper.round();
+  assert.deepEqual(alerts, []);
+  state.shown = 1;
+  await keeper.round();
+  assert.match(alerts[0], /SPYx: CoinGecko's on-chain price is more than 3% from its market price/);
 });
 
 test("an alert that cannot be sent does not stop the keeper", async () => {

@@ -1,5 +1,5 @@
 /**
- * One round of the price keeper: one CoinGecko call for every mint, one post per feed, then what went wrong. The
+ * One round of the price keeper: one CoinGecko call for every mint (a second for any it has no on-chain price of), one post per feed, then what went wrong. The
  * oracle checks each post itself (pool or Pyth, and peg band), so the keeper posts what CoinGecko says and reports
  * a feed the oracle paused; it never decides that a price is good.
  */
@@ -8,7 +8,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, TransactionInstru
 import { tokenByMint } from "../config/solana";
 import { agentAs } from "../lib/chain";
 import { CoinGecko } from "../lib/coingecko";
-import { fetchPriceFeeds, poolCheckAccounts, PriceFeed, usdE9 } from "../lib/feeds";
+import { fetchPriceFeeds, fetchPrices, poolCheckAccounts, PriceFeed, shownPerToken, usdE9 } from "../lib/feeds";
 import { oracleMetas } from "../lib/oracle";
 import { priceFeedPda } from "../lib/pda";
 import { sendV0 } from "../lib/send";
@@ -26,7 +26,7 @@ export interface KeeperOptions {
   /** The feeds' `authority`. */
   signer: Keypair;
   mints: readonly PublicKey[];
-  coingecko: Pick<CoinGecko, "tokenPrices" | "coinId" | "simplePrices">;
+  coingecko: Pick<CoinGecko, "tokenPrices" | "marketPrices" | "coinId" | "simplePrices">;
   /** Unix seconds. A fork's clock can differ from this machine's, and the oracle refuses a post far from its own. */
   now?: () => Promise<number>;
   priorityMicroLamports?: number;
@@ -74,7 +74,7 @@ export class PriceKeeper {
     let due: { feed: PriceFeed; price: string }[] = [];
     try {
       const sourceTs = await this.now();
-      const prices = await this.options.coingecko.tokenPrices(mints);
+      const prices = await fetchPrices(this.options.coingecko, this.options.conn, mints, sourceTs);
       feeds = await fetchPriceFeeds(this.oracle, mints);
       due = mints.flatMap((mint, i) => {
         const [feed, price] = [feeds[i], prices.get(mint.toBase58())];
@@ -184,10 +184,15 @@ export class PriceKeeper {
     });
     if (listed.length === 0) return;
     try {
-      const market = await this.options.coingecko.simplePrices(listed.map(({ id }) => id));
-      for (const { feed, price, id } of listed) {
-        const other = market.get(id);
-        if (other === undefined) continue;
+      const [market, mints, now] = await Promise.all([
+        this.options.coingecko.simplePrices(listed.map(({ id }) => id)),
+        this.options.conn.getMultipleAccountsInfo(listed.map(({ feed }) => feed.mint)),
+        this.now(),
+      ]);
+      for (const [i, { feed, price, id }] of listed.entries()) {
+        const shown = market.get(id);
+        if (shown === undefined) continue;
+        const other = shown * shownPerToken(feed.mint, mints[i], now);
         const gapBps = Math.round((Math.abs(Number(price) - other) / other) * 10_000);
         if (gapBps <= feed.config.maxDevBps) continue;
         const what = `${name(feed.mint)}: CoinGecko's on-chain price is more than ${feed.config.maxDevBps / 100}% from its market price`;

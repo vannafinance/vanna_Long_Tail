@@ -9,40 +9,38 @@
 import { PublicKey } from "@solana/web3.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { findPool, loadPools } from "../config/pools";
-import { BOME, JUP, POPCAT, RAY, Token, TOKENS, USDC, WIF, WSOL } from "../config/solana";
+import { JUP, WSOL } from "../config/solana";
 import { log, REPO_DIR } from "../lib/chain";
 import { CoinGecko } from "../lib/coingecko";
 import { mainnetConnection } from "../lib/env";
 import { poolCheckAccounts, usdE9 } from "../lib/feeds";
+import { BOME, FIXTURE_TOKENS, POPCAT, RAY, WIF } from "./fixture-tokens";
 
 const OUT = path.join(REPO_DIR, "tests", "fixtures", "pools");
 
-/** No configured token has a CPMM pool as its deepest, so this small SOL/USDC one covers that layout. */
-const CPMM = { address: new PublicKey("47hq28mcL7q5GhBg7epyGF2dnuJd4MKFt8QhT7CzYUp4"), token: WSOL.mint };
-
-/** CLMM pools nobody trades in any more: WIF/SOL and JUP/USDC, both priced at more than twice the market. */
-const ABANDONED = [
-  { address: new PublicKey("BuavWdfsNTfmEQbnPt2PLc51B7pifRNhqNiDUtGLeNNn"), token: WIF.mint },
-  { address: new PublicKey("5Z2YAbbCeagp8kMTAD61fvbT5bcw45Qjubz8t8YobtZR"), token: JUP.mint },
-];
+/** Each pool, and the token of it that the tests price. */
+const POOLS = [
+  ["58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2", WSOL], // AMM v4, SOL/USDC
+  ["6UmmUiYoBjSrhakAobJw8BvkmJtDVxaeBtbt7rxWo1mg", RAY], // AMM v4, RAY/USDC
+  ["DSUvc5qf5LJHHV5e2tD184ixotSnCnwj7i4jJa4Xsrmt", BOME], // AMM v4, BOME/SOL
+  ["EP2ib6dYdEeqD8MfE2ezHCxX3kP3K2eLKkirfPm5eyMx", WIF], // AMM v4, WIF/SOL
+  ["FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo", POPCAT], // AMM v4, POPCAT/SOL
+  ["EZVkeboWeXygtq8LMyENHyXdF5wpYrtExRNH9UwB1qYw", JUP], // CLMM, JUP/SOL
+  ["47hq28mcL7q5GhBg7epyGF2dnuJd4MKFt8QhT7CzYUp4", WSOL], // CPMM, SOL/USDC
+  // CLMM pools nobody trades in any more, both priced at more than twice the market: WIF/SOL and JUP/USDC.
+  ["BuavWdfsNTfmEQbnPt2PLc51B7pifRNhqNiDUtGLeNNn", WIF],
+  ["5Z2YAbbCeagp8kMTAD61fvbT5bcw45Qjubz8t8YobtZR", JUP],
+] as const;
 
 async function main(): Promise<void> {
   const conn = mainnetConnection();
-  const pools = loadPools();
-  const pool = (token: Token, quote: Token) => {
-    const found = findPool(pools, token.mint, quote.mint);
-    if (!found) throw new Error(`pools.json has no ${token.symbol}/${quote.symbol} pool`);
-    return { address: new PublicKey(found.pool), token: token.mint };
-  };
-  const sampled = [pool(WSOL, USDC), pool(RAY, USDC), ...[BOME, WIF, POPCAT, JUP].map((token) => pool(token, WSOL)), CPMM, ...ABANDONED];
-  const accounts = new Set(TOKENS.map((t) => t.mint.toBase58()));
-  for (const { address, token } of sampled) {
-    const [, , ...vaults] = await poolCheckAccounts(conn, address, token);
-    for (const key of [address, ...vaults]) accounts.add(key.toBase58());
+  const accounts = new Set(FIXTURE_TOKENS.map((t) => t.mint.toBase58()));
+  for (const [pool, { mint }] of POOLS) {
+    const [, , ...vaults] = await poolCheckAccounts(conn, new PublicKey(pool), mint);
+    for (const key of [pool, ...vaults.map(String)]) accounts.add(key);
   }
   const keys = [...accounts];
-  const prices = await new CoinGecko().tokenPrices(TOKENS.map((t) => t.mint));
+  const prices = await new CoinGecko().tokenPrices(FIXTURE_TOKENS.map((t) => t.mint));
   const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys.map((key) => new PublicKey(key)));
   fs.mkdirSync(OUT, { recursive: true });
   for (const file of fs.readdirSync(OUT)) if (file.endsWith(".acct")) fs.unlinkSync(path.join(OUT, file));
@@ -54,7 +52,7 @@ async function main(): Promise<void> {
     fs.writeFileSync(path.join(OUT, `${keys[i]}.acct`), blob);
   });
   const time = (await conn.getBlockTime(context.slot)) ?? Math.floor(Date.now() / 1000);
-  const rows = TOKENS.map(({ symbol, mint }) => {
+  const rows = FIXTURE_TOKENS.map(({ symbol, mint }) => {
     const price = prices.get(mint.toBase58());
     if (!price) throw new Error(`no price for ${symbol}`);
     return `    ("${mint.toBase58()}", ${usdE9(price)}), // ${symbol}`;

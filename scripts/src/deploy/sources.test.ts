@@ -7,7 +7,7 @@ import { REPO_DIR } from "../lib/chain";
 import { loadConfig, lpAssetsOf, NetworkConfig } from "../lib/config";
 import { priceFeedPda } from "../lib/pda";
 import { readPool } from "../lib/pools";
-import { checkLpTokens, worstLiquidationAccounts } from "./checks";
+import { checkLimits, checkLpTokens, worstLiquidationAccounts } from "./checks";
 import { feedConfigOf } from "./feeds";
 import { lpTokens, oracleOf } from "./sources";
 
@@ -37,7 +37,7 @@ test("every CoinGecko price of the config is checked against its pool or a Pyth 
     assert.deepEqual(accounts, byPyth ? [config.reference.pythPrice] : []);
     return [[name, byPool ? "pool" : "pyth"]];
   });
-  assert.deepEqual(Object.fromEntries(checked), { usdc: "pyth", usdt: "pyth", wsol: "pyth", bome: "pool", wif: "pool", jup: "pyth", popcat: "pool", ray: "pool" });
+  assert.deepEqual(Object.fromEntries(checked), { usdc: "pyth", usdt: "pyth", wsol: "pyth", gldx: "pool", spyx: "pool", qqqx: "pool", crclx: "pool", jup: "pyth" });
 
   const both = withAsset("jup", (asset) => (asset.oracle.coingecko!.pool = true));
   const neither = withAsset("jup", (asset) => (asset.oracle.coingecko!.reference = undefined));
@@ -56,24 +56,24 @@ test("every LP token of the config is the one its mainnet pool mints, with that 
 });
 
 test("an LP token is priced from its pool, the pool's vaults and its two tokens' own prices", () => {
-  const { lp } = cfg.assets["wif-sol-lp"].oracle;
-  const { kind, config, accounts } = oracleOf(cfg, cfg.assets["wif-sol-lp"]);
+  const { lp } = cfg.assets["sol-usdc-lp"].oracle;
+  const { kind, config, accounts } = oracleOf(cfg, cfg.assets["sol-usdc-lp"]);
   assert.deepEqual(kind, { lp: {} });
   assert.deepEqual([config.receiptAccount.toBase58(), config.receiptProgram.toBase58()], [lp!.pool, fixture(lp!.pool).owner.toBase58()]);
-  const feeds = ["wif", "wsol"].map((token) => priceFeedPda(new PublicKey(cfg.assets[token].mint)).toBase58());
+  const feeds = ["wsol", "usdc"].map((token) => priceFeedPda(new PublicKey(cfg.assets[token].mint)).toBase58());
   assert.deepEqual(accounts.map(String), [lp!.pool, ...lp!.vaults, ...feeds]);
 });
 
 test("an LP token weighs no more than its tokens, arrives only through a call, and its pool's program must be one margins call", () => {
   checkLpTokens(cfg);
-  assert.throws(() => checkLpTokens(withAsset("wif", (asset) => (asset.weightBps = 8_000))), /wif-sol-lp: weightBps 10000 is above 8000/);
-  assert.throws(() => checkLpTokens(withAsset("wif-sol-lp", (asset) => (asset.deposit = true))), /"deposit": false/);
+  assert.throws(() => checkLpTokens(withAsset("wsol", (asset) => (asset.weightBps = 8_000))), /sol-usdc-lp: weightBps 10000 is above 8000/);
+  assert.throws(() => checkLpTokens(withAsset("sol-usdc-lp", (asset) => (asset.deposit = true))), /"deposit": false/);
   assert.throws(() => checkLpTokens({ ...cfg, integrations: ["jupiter"] }), /raydium-amm-v4 is not an integration/);
-  assert.throws(() => checkLpTokens(withAsset("wif-sol-lp", (asset) => (asset.oracle.lp!.tokens = ["wif", "sol"]))), /"sol", which is not an asset/);
+  assert.throws(() => checkLpTokens(withAsset("sol-usdc-lp", (asset) => (asset.oracle.lp!.tokens = ["sol", "usdc"]))), /"sol", which is not an asset/);
 });
 
-test("the worst margin the config allows can be closed out in one transaction, and one more token could not", () => {
-  assert.ok(worstLiquidationAccounts(cfg) <= cfg.accountLimit);
-  const more = { ...cfg, protocol: { ...cfg.protocol, maxTokensPerMargin: cfg.protocol.maxTokensPerMargin + 1 } };
-  assert.ok(worstLiquidationAccounts(more) > cfg.accountLimit);
+test("the worst margin the config allows can be closed out in one transaction, and a config where it could not is refused", () => {
+  const worst = worstLiquidationAccounts(cfg);
+  assert.ok(worst <= cfg.accountLimit);
+  assert.throws(() => checkLimits({ ...cfg, accountLimit: worst - 1 }, false), /a liquidation could need/);
 });

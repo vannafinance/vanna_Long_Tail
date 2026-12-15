@@ -3,7 +3,7 @@
  * them runs at startup. Tokens are identified by mint only: copycat tokens share the same symbols.
  */
 import { AMM_V4, CLMM_PROGRAM_ID, CREATE_CPMM_POOL_PROGRAM } from "@raydium-io/raydium-sdk-v2";
-import { unpackMint } from "@solana/spl-token";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, unpackMint } from "@solana/spl-token";
 import { Connection, PublicKey } from "@solana/web3.js";
 
 export interface Token {
@@ -11,26 +11,40 @@ export interface Token {
   symbol: string;
   mint: PublicKey;
   decimals: number;
+  /** The program that owns the mint: its token accounts are derived from it. SPL Token when missing. */
+  tokenProgram?: PublicKey;
 }
 
-const token = (symbol: string, mint: string, decimals: number): Token => ({ symbol, mint: new PublicKey(mint), decimals });
+const token = (symbol: string, mint: string, decimals: number, tokenProgram = TOKEN_PROGRAM_ID): Token => ({ symbol, mint: new PublicKey(mint), decimals, tokenProgram });
+/** A tokenized stock or fund from Backed (https://xstocks.fi), each a Token-2022 mint. */
+const xStock = (symbol: string, mint: string): Token => token(symbol, mint, 8, TOKEN_2022_PROGRAM_ID);
 
-export const BOME = token("BOME", "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82", 6);
-export const WIF = token("WIF", "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", 6);
+/** Gold. */
+export const GLDX = xStock("GLDx", "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re");
+/** The S&P 500. */
+export const SPYX = xStock("SPYx", "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W");
+/** The Nasdaq-100. */
+export const QQQX = xStock("QQQx", "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ");
+/** Circle. */
+export const CRCLX = xStock("CRCLx", "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1");
 export const JUP = token("JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", 6);
-export const POPCAT = token("POPCAT", "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", 9);
-export const RAY = token("RAY", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", 6);
 export const USDC = token("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", 6);
 /** As published by Tether: https://tether.to/en/supported-protocols/ */
 export const USDT = token("USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 6);
 export const WSOL = token("wSOL", "So11111111111111111111111111111111111111112", 9);
 
-export const TOKENS: readonly Token[] = [BOME, WIF, JUP, POPCAT, RAY, USDC, USDT, WSOL];
+export const TOKENS: readonly Token[] = [GLDX, SPYX, QQQX, CRCLX, JUP, USDC, USDT, WSOL];
+export const X_STOCKS: readonly Token[] = [GLDX, SPYX, QQQX, CRCLX];
 
 export function tokenByMint(mint: PublicKey): Token {
   const found = TOKENS.find((t) => t.mint.equals(mint));
   if (!found) throw new Error(`mint ${mint.toBase58()} is not a configured token`);
   return found;
+}
+
+/** The token program of a mint: what its token accounts are derived from. SPL Token for a mint not listed above, as every LP token is. */
+export function tokenProgramOfMint(mint: PublicKey): PublicKey {
+  return TOKENS.find((t) => t.mint.equals(mint))?.tokenProgram ?? TOKEN_PROGRAM_ID;
 }
 
 export type PoolType = "amm_v4" | "cpmm" | "clmm";
@@ -59,13 +73,13 @@ export function checkProgramIds(programs: readonly DexProgram[] = DEX_PROGRAMS):
   }
 }
 
-/** Throws when a mint is missing, is not an SPL Token mint, or has other decimals on chain than in the config. */
+/** Throws when a mint is missing, is not a mint of its token program, or has other decimals on chain than in the config. */
 export async function checkMints(conn: Pick<Connection, "getMultipleAccountsInfo">, tokens: readonly Token[] = TOKENS): Promise<void> {
   const accounts = await conn.getMultipleAccountsInfo(tokens.map((t) => t.mint));
-  tokens.forEach(({ symbol, mint, decimals }, i) => {
+  tokens.forEach(({ symbol, mint, decimals, tokenProgram }, i) => {
     const account = accounts[i];
     if (!account) throw new Error(`${symbol}: mint ${mint.toBase58()} does not exist on this cluster`);
-    const onChain = unpackMint(mint, account).decimals;
+    const onChain = unpackMint(mint, account, tokenProgram).decimals;
     if (onChain !== decimals) throw new Error(`${symbol}: ${onChain} decimals on chain, ${decimals} in the config`);
   });
 }

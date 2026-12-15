@@ -1,6 +1,6 @@
-# Vanna on Solana: margin for long-tail tokens
+# Vanna on Solana: margin for tokenized stocks and long-tail tokens
 
-Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into BOME, WIF, JUP, POPCAT and RAY, or add it to Raydium pools, without the tokens leaving the account. Every token is valued with CoinGecko prices.
+Vanna is a credit layer on Solana. A margin account holds your collateral and borrows against it, up to 3x, and can swap what it holds into tokenized gold and stocks (GLDx, SPYx, QQQx, CRCLx) and JUP, or add it to Raydium pools, without the tokens leaving the account. Every token is valued with CoinGecko prices.
 
 Built for [Long Tail](https://superteam.fun/earn/hackathon/long-tail), the CoinGecko API hackathon on Solana, in the Trading & Financial Markets track. Powered by [CoinGecko API](https://www.coingecko.com/en/api/).
 
@@ -25,7 +25,7 @@ New since 1 December:
 |---|---|
 | **A CoinGecko price oracle on Solana.** One price feed per token. Each post is checked on-chain against a second source, and a disagreement pauses new risk | [coingecko.rs](programs/vanna_oracle/src/coingecko.rs) |
 | **The price keeper**, which reads CoinGecko every 30 seconds and raises alerts | [scripts/src/keeper](scripts/src/keeper) |
-| **Margin for long-tail tokens.** BOME, WIF, JUP, POPCAT and RAY as collateral, with a 3x limit and a health factor floor of 1.45 | [valuation.rs](programs/vanna_credit_layer/src/valuation.rs), [fork.json](scripts/config/fork.json) |
+| **Margin for tokenized stocks and long-tail tokens.** GLDx, SPYx, QQQx, CRCLx and JUP as collateral, with a 3x limit and a health factor floor of 1.45 | [valuation.rs](programs/vanna_credit_layer/src/valuation.rs), [fork.json](scripts/config/fork.json) |
 | **Swaps on Raydium**, and a router that compares Jupiter, Titan and Raydium | [scripts/src/swap](scripts/src/swap) |
 | **Leveraged LP.** Raydium LP tokens as collateral, priced on-chain from CoinGecko prices, with calls to preview, open and close a position | [raydium.rs](programs/vanna_oracle/src/raydium.rs), [lp.ts](scripts/src/margin/lp.ts) |
 | **Pool discovery** with CoinGecko's pool data, checked on-chain | [find-top-pools.ts](scripts/src/tools/find-top-pools.ts) |
@@ -41,14 +41,21 @@ The project runs on a local fork of mainnet ([how to run it](#run-it-on-a-local-
 | USDC | Yes | Yes | Yes |
 | USDT | Yes | Yes | Yes |
 | SOL (as wSOL) | Yes | Yes | Yes |
-| BOME | – | Yes | – |
-| WIF | – | Yes | – |
+| GLDx (gold) | – | Yes, at 85% of its value | – |
+| SPYx (S&P 500) | – | Yes, at 85% of its value | – |
+| QQQx (Nasdaq 100) | – | Yes, at 85% of its value | – |
+| CRCLx (Circle) | – | Yes, at 85% of its value | – |
 | JUP | – | Yes | – |
-| POPCAT | – | Yes | – |
-| RAY | – | Yes | – |
-| LP tokens of five Raydium pools | – | Yes, [from the pool only](#leveraged-lp) | – |
+| The LP token of Raydium's SOL/USDC pool | – | Yes, [from the pool only](#leveraged-lp) | – |
 
 Tokens are always identified by mint address, never by symbol. The list is in [scripts/src/config/solana.ts](scripts/src/config/solana.ts).
+
+**GLDx, SPYx, QQQx and CRCLx are xStocks**, Token-2022 tokens that each track a share. Two things set them apart:
+
+- **Their issuer keeps control of them.** It can pause transfers, freeze an account or move tokens out of it. A token like this is registered only with an explicit flag, `acceptIssuerControls`, and counts for 85% of its value.
+- **The balance a wallet shows is not the balance on-chain.** The issuer scales the shown amount when a dividend is paid. CoinGecko's on-chain price is for the amount on-chain, so the margin math needs no scaling. Its market price is for the shown amount, and the keeper scales that one before it compares the two.
+
+The stock market closes at night and on weekends, and these tokens trade all the time. Their feeds follow the on-chain price, not the closing price of the share.
 
 ### Health factor
 
@@ -56,13 +63,13 @@ Tokens are always identified by mint address, never by symbol. The list is in [s
 HF = Σ (balance × price × weight) / Σ (debt × price)
 ```
 
-Borrowed funds that stay in the margin account, and the tokens bought with them, count as collateral. `weight` is set per asset and is 1.0 for all of them today, so risk can be tightened for one token without a code change.
+Borrowed funds that stay in the margin account, and the tokens bought with them, count as collateral. `weight` is set per asset: 0.85 for the xStocks and 1.0 for the rest. It can be changed for one token without a code change.
 
 ### Limits
 
 | Setting | Value | Meaning |
 |---|---|---|
-| Maximum leverage | 3x | Total assets ÷ (total assets − debt). At weight 1.0, 3x is a health factor of 1.5 |
+| Maximum leverage | 3x | Total assets ÷ (total assets − debt). At weight 1.0, 3x is a health factor of 1.5. At 0.85 the action floor comes first, at about 2.4x |
 | Action floor | 1.45 | The lowest health factor that borrowing, withdrawing or swapping may leave |
 | Liquidation | 1.10 | At or below this, anyone may close the account |
 
@@ -85,7 +92,7 @@ All three are admin settings in the protocol's config account, set from [scripts
 
 ## Prices
 
-**The keeper** ([scripts/src/keeper](scripts/src/keeper)) makes one CoinGecko call for all eight tokens every 30 seconds and posts each price on-chain. Only the keeper's key may post. It retries with backoff, and alerts a webhook when a token goes three rounds without a post, when a feed pauses, and when CoinGecko's on-chain and market prices differ by more than 3%.
+**The keeper** ([scripts/src/keeper](scripts/src/keeper)) makes one CoinGecko call for all eight tokens every 30 seconds and posts each price on-chain. Only the keeper's key may post. When CoinGecko has no on-chain price for a token, which happens now and then even for USDC, it posts the market price instead, and the on-chain checks apply as always. It retries with backoff, and alerts a webhook when a token goes three rounds without a post, when a feed pauses, and when CoinGecko's on-chain and market prices differ by more than 3%.
 
 **The feed** is one account per token in the oracle program. It stores the price, a moving average, the time, and whether it is paused. A price older than 120 seconds is stale.
 
@@ -93,11 +100,11 @@ All three are admin settings in the protocol's config account, set from [scripts
 
 | Tokens | Checked against |
 |---|---|
-| BOME, WIF, POPCAT, RAY | The price in the token's deepest Raydium pool, from the balances of its vaults |
+| GLDx, SPYx, QQQx, CRCLx | The price in the token's deepest Raydium pool, a CLMM pool against USDC |
 | SOL, USDC, USDT, JUP | Pyth, which updates these four about once a minute. JUP's deepest Raydium pool holds about $37,000, so a small trade could push it away from a good price |
 | USDC, USDT | Also a band of $0.98 to $1.02. Outside it the token has lost its peg, and the feed pauses |
 
-The first four have no Pyth feed that is kept up to date on-chain, so they use a pool. Those pools are quoted in SOL or USDC, so the check also needs a price for that token. It uses the keeper's price if Pyth agrees with it, and Pyth's if not, so two wrong posts cannot confirm each other. If the second source cannot be read at all, the feed pauses, and a liquidation goes by the CoinGecko price alone.
+The xStocks have no Pyth feed that is kept up to date on-chain, so they use a pool. The pool is quoted in USDC, so the check also needs a price for USDC. It uses the keeper's price if Pyth agrees with it, and Pyth's if not, so two wrong posts cannot confirm each other. If the second source cannot be read at all, the feed pauses, and a liquidation goes by the CoinGecko price alone.
 
 A stablecoin off its peg is not held at the edge of its band. If USDT falls to $0.85 on both CoinGecko and Pyth, nobody can borrow against it, and a liquidation counts it at $0.85.
 
@@ -139,13 +146,13 @@ The minimum output is part of the call the client builds, and the venue enforces
 
 ### Pools
 
-[scripts/config/pools.json](scripts/config/pools.json) lists the deepest Raydium pool of each token. RAY has two: one against USDC, and one against SOL that joins it to the other tokens. Refresh the file with:
+[scripts/config/pools.json](scripts/config/pools.json) lists the deepest Raydium pools of each token. Each xStock has two CLMM pools: one against USDC, and one against SOL. Refresh the file with:
 
 ```sh
 cd scripts && npm run find-pools
 ```
 
-CoinGecko suggests the pools and the chain decides. A pool is kept only if one of Raydium's three programs owns it, its mints are the right pair, and it holds at least $100 on each side. Pools are ranked by what their vaults hold now. JUP's pool is the only small one, so large JUP swaps need Jupiter or Titan.
+CoinGecko suggests the pools and the chain decides. A pool is kept only if one of Raydium's three programs owns it, its mints are the right pair, and it holds at least $100 on each side. Pools are ranked by what their vaults hold now. The xStocks' pools against SOL and JUP's pool are small, so large swaps there need Jupiter or Titan.
 
 ## Leveraged LP
 
@@ -155,30 +162,26 @@ A margin account can put its tokens, borrowed ones included, into a Raydium pool
 
 | Pool | Type | LP token in the config | Most that counts per account |
 |---|---|---|---|
-| BOME/SOL | Raydium AMM v4 | `bome-sol-lp` | About $10,000 |
-| RAY/USDC | Raydium AMM v4 | `ray-usdc-lp` | About $10,000 |
-| WIF/SOL | Raydium AMM v4 | `wif-sol-lp` | About $10,000 |
-| POPCAT/SOL | Raydium AMM v4 | `popcat-sol-lp` | About $10,000 |
 | SOL/USDC | Raydium AMM v4 | `sol-usdc-lp` | About $10,000 |
 
 The limit is a fixed number of LP tokens, so its dollar value moves with the price. Tokens above it stay in the account but back no borrowing. There is no limit on all accounts together.
 
-**Raydium CLMM pools are for swaps only.** Liquidity there is a position account, not a token with a price, so the validator refuses to add any. JUP has only a CLMM pool of any size on Raydium, so it has no leveraged LP.
+**Raydium CLMM pools are for swaps only.** Liquidity there is a position account, not a token with a price, so the validator refuses to add any. The xStocks and JUP have only CLMM pools of any size on Raydium, so they have no leveraged LP.
 
 ### Add a pool
 
 An LP token is one more entry under `assets` in [scripts/config/fork.json](scripts/config/fork.json), and `npm run deploy` registers it like the others:
 
 ```json
-"wif-sol-lp": {
+"sol-usdc-lp": {
   "mint": "<LP mint>",
-  "decimals": 6,
+  "decimals": 9,
   "weightBps": 10000,
   "collateral": true,
   "deposit": false,
-  "maxCollateralPerMargin": "9300",
+  "maxCollateralPerMargin": "52",
   "oracle": {
-    "lp": { "program": "raydium-amm-v4", "pool": "<pool>", "vaults": ["<vault>", "<vault>"], "tokens": ["wif", "wsol"] }
+    "lp": { "program": "raydium-amm-v4", "pool": "<pool>", "vaults": ["<vault>", "<vault>"], "tokens": ["wsol", "usdc"] }
   }
 }
 ```
@@ -193,7 +196,7 @@ LP price = 2 × √(reserve A × price A × reserve B × price B) ÷ LP supply
 
 A swap moves the two reserves in opposite directions and leaves their product almost unchanged. So pushing the pool's price does not change the LP price. The token prices are the CoinGecko feeds, never the pool's own rate, and the LP price is stale or paused when either of them is.
 
-The supply is the one the pool itself counts, not the LP mint's. Most of the LP tokens of two pools were burned, and the mint's supply would value WIF/SOL 384 times too high and POPCAT/SOL 130 times.
+The supply is the one the pool itself counts, not the LP mint's. LP tokens that were burned are missing from the mint's supply, so that number would value each remaining one too high.
 
 ### Open and close
 
@@ -211,7 +214,7 @@ Each swap and each deposit keeps its own minimum, so an open leaves a few dollar
 
 ### Risks of leverage on liquidity
 
-- **Impermanent loss grows with leverage.** At 3x with a USDC loan, a WIF/SOL position is liquidated when WIF falls about 46% with SOL unchanged.
+- **Impermanent loss grows with leverage.** At 3x with a USDC loan, a SOL/USDC position is liquidated when SOL falls about 46%.
 - **The owner's way out narrows below 1.45.** Removing liquidity still works down to 1.10, but a swap costs a fee and needs a health factor of 1.45 or more. If the pool does not hold the borrowed token, the owner may need outside funds to repay.
 - **At or below 1.10 the owner can only deposit or repay.** Removing liquidity is refused there, so that it cannot get in the way of a liquidator.
 - **A stale or paused feed also stops a removal** while the account owes anything. It works again with the next good price.
@@ -222,7 +225,7 @@ Before lowering the weight of a token or taking it off the collateral list, lowe
 
 Anyone may liquidate an account whose health factor is at or below 1.10, with `public_liquidate`. The liquidator repays every debt in full and receives every token the account holds, LP tokens included. They redeem the LP tokens at Raydium themselves, so a liquidation never depends on a pool.
 
-An account may hold at most five different tokens and two debts. Pricing an LP token takes several accounts, and with six tokens a liquidation could need 68 accounts, over Solana's limit of 64 per transaction. With five it needs 63 at most. The liquidator's own token accounts must exist beforehand: [scripts/src/margin/liquidate.ts](scripts/src/margin/liquidate.ts) opens the missing ones in a transaction of their own.
+An account may hold at most five different tokens and two debts. A transaction can hold 64 accounts, and with five tokens a liquidation needs 52 of them at most. The liquidator's own token accounts must exist beforehand: [scripts/src/margin/liquidate.ts](scripts/src/margin/liquidate.ts) opens the missing ones in a transaction of their own.
 
 No liquidation bot is included. Someone has to run one before launch.
 
@@ -232,6 +235,7 @@ No liquidation bot is included. Someone has to run one before launch.
 |---|---|---|
 | Prices of all eight assets | `/onchain/simple/networks/solana/token_price/{mints}` | Every 30 seconds, one call for all |
 | Cross-check with the market price | `/simple/price`, with ids from `/coins/solana/contract/{mint}` | Every 30 seconds. The ids are looked up once |
+| A token with no on-chain price at the moment | `/simple/token_price/solana` | When the first call leaves a token out |
 | Pool discovery | `/onchain/networks/solana/tokens/{mint}/pools` | When `npm run find-pools` runs |
 
 These prices decide how much an account may borrow, what its LP tokens are worth, and when it can be liquidated. The LP price uses them for both of a pool's tokens. The client is [scripts/src/lib/coingecko.ts](scripts/src/lib/coingecko.ts).
@@ -280,16 +284,16 @@ npm run keeper                                                     # in a termin
 npm run integrations-fork -- fund --asset usdc --to <wallet> --amount 100
 npm run devnet -- create-margin
 npm run devnet -- deposit-collateral --asset usdc --amount 100
-npm run devnet -- swap --from usdc --to popcat --amount 50
+npm run devnet -- swap --from usdc --to spyx --amount 50
 npm run devnet -- get-health-factor
 ```
 
 A 3x liquidity position, from 100 USDC already deposited:
 
 ```sh
-npm run devnet -- preview-leveraged-lp --pool wif-sol-lp --equity 100 --leverage 3
-npm run devnet -- open-leveraged-lp --pool wif-sol-lp --equity 100 --leverage 3
-npm run devnet -- close-leveraged-lp --pool wif-sol-lp
+npm run devnet -- preview-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 3
+npm run devnet -- open-leveraged-lp --pool sol-usdc-lp --equity 100 --leverage 3
+npm run devnet -- close-leveraged-lp --pool sol-usdc-lp
 ```
 
 `npm run devnet` with no command lists the rest. Scripts sign with `ANCHOR_WALLET`, or the Solana CLI's default keypair.
@@ -305,22 +309,24 @@ npm run devnet -- close-leveraged-lp --pool wif-sol-lp
 | `cargo test --manifest-path tests/Cargo.toml --no-fail-fast` | The programs: margin rules, price feeds, swap checks, liquidity, liquidation. Run `anchor build` first |
 | `npm test` in `scripts/` | The router, keeper, health, preview and config logic, offline |
 | `npm run test:mainnet` in `scripts/` | Quote, build and simulate on mainnet for every venue and pool. Sends nothing |
-| `npm run test:e2e` in `scripts/` | Twelve end-to-end stories on a local fork, after the bootstrap above. About 7 minutes |
-| `npm run test:fork` in `scripts/` | Those twelve, and every venue, pool and limit one by one, on the same fork |
+| `npm run test:e2e` in `scripts/` | Eleven end-to-end stories on a local fork, after the bootstrap above. About 7 minutes |
+| `npm run test:fork` in `scripts/` | Those eleven, and every venue, pool and limit one by one, on the same fork |
 
-The twelve stories are in [e2e.live.ts](scripts/src/fork/e2e.live.ts). Each opens its own margin account, and between them they use all five long-tail tokens as collateral:
+The eleven stories are in [e2e.live.ts](scripts/src/fork/e2e.live.ts). Each opens its own margin account, and between them they use all four xStocks and JUP as collateral:
 
 | # | Story | Swaps on |
 |---|---|---|
 | 1 | Every token's on-chain price matches CoinGecko, Pyth where it has a feed, and what Jupiter trades it for | |
 | 2 | Every LP token is worth the two tokens its pool pays for it | |
 | 3 | A wrong price, or two wrong prices that agree with each other, back no loan | |
-| 4 | Each long-tail token borrows SOL up to 3x and no further | |
-| 5–7 | BOME, POPCAT and RAY each borrow SOL, provide liquidity on Raydium, and take everything back | Raydium, Jupiter |
-| 8 | A leveraged WIF long: a 10% rise earns over 20% | Raydium |
-| 9 | A leveraged JUP long, opened and closed | Jupiter |
-| 10 | A SOL short with POPCAT as collateral, closed at a profit after a 10% fall | Raydium |
-| 11 | A SOL short with WIF as collateral, liquidated after SOL rises | Jupiter |
-| 12 | Two loans, liquidity and a trade in one account, unwound until it is empty and closed | Both |
+| 4 | Each token borrows SOL as far as its weight and the 3x limit allow, and no further | |
+| 5–6 | GLDx and CRCLx each borrow SOL, provide SOL/USDC liquidity on Raydium, and take everything back | Raydium, Jupiter |
+| 7 | A leveraged SPYx long: a 10% rise earns over 20% | Raydium |
+| 8 | A leveraged JUP long, opened and closed | Jupiter |
+| 9 | A SOL short with CRCLx as collateral, closed at a profit after a 10% fall | Raydium |
+| 10 | A SOL short with QQQx as collateral, liquidated after SOL rises | Jupiter |
+| 11 | Two loans, liquidity and a trade in one account, unwound until it is empty and closed | Both |
+
+The program tests use recorded mainnet accounts of older pools (BOME, WIF, POPCAT, RAY) to cover Raydium's AMM v4 and CPMM programs. Those tokens are not offered here.
 
 Three of the program tests fail, all in `rent_and_lifecycle`. They open an account at an address that already holds SOL, which Anchor does with a newer System Program instruction, `CreateAccountAllowPrefund`. The test simulator, LiteSVM 0.10, does not have that instruction. Mainnet does.

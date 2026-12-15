@@ -4,7 +4,7 @@ import { ata, describeCap, optionalArg, requireArg, toBigInt, tokenBalance } fro
 import { getHealth, Position } from "../margin/health";
 import { borrowRatePerSecondWad, formatHealthFactorWad, formatTokenAmount, formatUsd, SECONDS_PER_YEAR, utilizationWad, WAD } from "../lib/math";
 import { assetConfigPda, debtPositionPda, marginPda, protocolConfigPda, reservePda, shareMintPda } from "../lib/pda";
-import { ASSET_DECIMALS, ASSET_MINTS, assetKeyFromString } from "../lib/tokens";
+import { ASSET_DECIMALS, ASSET_MINTS, assetKeyFromString, tokenProgramFor } from "../lib/tokens";
 import {
   Command,
   fetchAccount,
@@ -146,14 +146,14 @@ export const VIEWS: Record<string, Command> = {
   "get-balance": async ({ args, wallet, conn }) => {
     const asset = assetKeyFromString(requireArg(args, "asset"));
     const owner = ownerArg(args, wallet.publicKey);
-    print({ owner: owner.toBase58(), asset, ...(await balanceOf(conn, ata(owner, ASSET_MINTS[asset]), ASSET_DECIMALS[asset])) });
+    print({ owner: owner.toBase58(), asset, ...(await balanceOf(conn, ata(owner, ASSET_MINTS[asset], tokenProgramFor(asset)), ASSET_DECIMALS[asset])) });
   },
 
   "get-margin-vault-balance": async ({ args, wallet, conn }) => {
     const asset = assetKeyFromString(requireArg(args, "asset"));
     const owner = ownerArg(args, wallet.publicKey);
     const [margin] = marginPda(owner);
-    print({ owner: owner.toBase58(), margin: margin.toBase58(), asset, ...(await balanceOf(conn, ata(margin, ASSET_MINTS[asset]), ASSET_DECIMALS[asset])) });
+    print({ owner: owner.toBase58(), margin: margin.toBase58(), asset, ...(await balanceOf(conn, ata(margin, ASSET_MINTS[asset], tokenProgramFor(asset)), ASSET_DECIMALS[asset])) });
   },
 
   "get-share-balance": async ({ args, wallet, conn }) => {

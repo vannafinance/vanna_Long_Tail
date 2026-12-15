@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { BN } from "@coral-xyz/anchor";
 import { Keypair } from "@solana/web3.js";
-import { USDC, WIF } from "../config/solana";
+import { JUP, USDC } from "../config/solana";
 import { JupiterAdapter } from "./jupiter";
 
-const request = { inputMint: WIF.mint, outputMint: USDC.mint, amountIn: new BN(1_000_000), slippageBps: 100, owner: Keypair.generate().publicKey };
+const request = { inputMint: JUP.mint, outputMint: USDC.mint, amountIn: new BN(1_000_000), slippageBps: 100, owner: Keypair.generate().publicKey };
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;

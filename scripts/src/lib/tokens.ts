@@ -4,19 +4,19 @@
  */
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
-import { BOME, JUP, POPCAT, RAY, WIF } from "../config/solana";
+import { CRCLX, GLDX, JUP, QQQX, SPYX } from "../config/solana";
 
-export type AssetKey = "usdc" | "usdt" | "wsol" | "bome" | "wif" | "jup" | "popcat" | "ray" | "jitosol" | "jupsol" | "jupusd" | "nvdax" | "tslax" | "googlx" | "aaplx" | "skr";
+export type AssetKey = "usdc" | "usdt" | "wsol" | "gldx" | "spyx" | "qqqx" | "crclx" | "jup" | "jitosol" | "jupsol" | "jupusd" | "nvdax" | "tslax" | "googlx" | "aaplx" | "skr";
 
 export const ASSET_MINTS: Record<AssetKey, PublicKey> = {
   usdc: new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
   usdt: new PublicKey("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
   wsol: new PublicKey("So11111111111111111111111111111111111111112"),
-  bome: BOME.mint,
-  wif: WIF.mint,
+  gldx: GLDX.mint,
+  spyx: SPYX.mint,
+  qqqx: QQQX.mint,
+  crclx: CRCLX.mint,
   jup: JUP.mint,
-  popcat: POPCAT.mint,
-  ray: RAY.mint,
   jitosol: new PublicKey("J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"),
   jupsol: new PublicKey("jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v"),
   jupusd: new PublicKey("JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD"),
@@ -33,11 +33,11 @@ export const ASSET_DECIMALS: Record<AssetKey, number> = {
   usdc: 6,
   usdt: 6,
   wsol: 9,
-  bome: BOME.decimals,
-  wif: WIF.decimals,
+  gldx: GLDX.decimals,
+  spyx: SPYX.decimals,
+  qqqx: QQQX.decimals,
+  crclx: CRCLX.decimals,
   jup: JUP.decimals,
-  popcat: POPCAT.decimals,
-  ray: RAY.decimals,
   jitosol: 9,
   jupsol: 9,
   jupusd: 6,
@@ -48,7 +48,7 @@ export const ASSET_DECIMALS: Record<AssetKey, number> = {
   skr: 6,
 };
 
-const TOKEN_2022_ASSETS: readonly AssetKey[] = ["nvdax", "tslax", "googlx", "aaplx"];
+const TOKEN_2022_ASSETS: readonly AssetKey[] = ["gldx", "spyx", "qqqx", "crclx", "nvdax", "tslax", "googlx", "aaplx"];
 
 export function tokenProgramFor(asset: AssetKey): PublicKey {
   return TOKEN_2022_ASSETS.includes(asset) ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;

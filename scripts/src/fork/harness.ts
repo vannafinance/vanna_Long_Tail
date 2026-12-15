@@ -5,6 +5,8 @@
  */
 import assert from "node:assert/strict";
 import * as anchor from "@coral-xyz/anchor";
+import { getPdaTickArrayAddress, TICK_ARRAY_SIZE, TickArrayLayout } from "@raydium-io/raydium-sdk-v2";
+import { createAssociatedTokenAccountIdempotentInstruction, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { loadPools } from "../config/pools";
 import { Token, tokenByMint, TOKENS, WSOL } from "../config/solana";
@@ -16,9 +18,10 @@ import { ata, tokenBalance } from "../lib/cli";
 import { CoinGecko } from "../lib/coingecko";
 import { loadConfig, pythSpecOf } from "../lib/config";
 import { loadEnv } from "../lib/env";
-import { deepestPool } from "../lib/feeds";
+import { deepestPool, fetchPrices } from "../lib/feeds";
 import { marginPda } from "../lib/pda";
-import { readPool } from "../lib/pools";
+import { PoolVaults, readPool } from "../lib/pools";
+import { sendV0 } from "../lib/send";
 import { MarginClient } from "../margin/client";
 import { getHealth } from "../margin/health";
 import { LpClient } from "../margin/lp";
@@ -41,6 +44,8 @@ export const SLIPPAGE_BPS = 100;
 /** Prices are good for 120 seconds; a test that needs them starts with at least half of that left. */
 const REFRESH_AFTER_MS = 60_000;
 const TOKEN_AMOUNT = 64;
+/** Where a CLMM pool keeps its tick spacing, its active liquidity, the square root of its price and its tick. */
+const CLMM = { tickSpacing: 235, liquidity: 237, sqrtPriceX64: 253, tick: 269 };
 
 /** What a test multiplies a token's price by: at CoinGecko, in its deepest pool, and at Pyth. */
 export interface Factors {
@@ -57,10 +62,11 @@ const keeper = new PriceKeeper({
   log: () => {},
   coingecko: {
     tokenPrices: async (mints) => {
-      const prices = await coingecko.tokenPrices(mints);
+      const prices = await fetchPrices(coingecko, conn, mints, await chainTime(conn));
       for (const [mint, { coingecko: factor = 1 }] of moved) prices.set(mint, (Number(prices.get(mint)) * factor).toFixed(12));
       return prices;
     },
+    marketPrices: () => assert.fail("every token has a price"),
     coinId: () => assert.fail("only the cross-check asks"),
     simplePrices: () => assert.fail("only the cross-check asks"),
   },
@@ -92,13 +98,9 @@ export async function movePrices(changes: [Token, Factors][]): Promise<void> {
   await freshPrices(true);
 }
 
-/** Moves SOL alone: the other tokens keep their dollar prices, so a pool quoted in SOL asks for more or less of it. */
+/** Moves SOL alone, against USDC. The pools the other tokens have against SOL stay as they are. */
 export async function moveSol(factor: number): Promise<void> {
-  const inSol = TOKENS.filter((token) => {
-    const pool = deepestPool(loadPools(), token.mint);
-    return pool?.poolType === "amm_v4" && pool.quoteMint === WSOL.mint.toBase58();
-  });
-  await movePrices([[WSOL, { coingecko: factor, pool: factor, pyth: factor }], ...inSol.map((token): [Token, Factors] => [token, { pool: 1 / factor }])]);
+  await movePrices([[WSOL, { coingecko: factor, pool: factor, pyth: factor }]]);
 }
 
 export async function restorePrices(): Promise<void> {
@@ -106,10 +108,46 @@ export async function restorePrices(): Promise<void> {
   await freshPrices(true);
 }
 
-/** Moves a constant-product pool to `factor` times its price, as traders would: less of one token, more of the other. */
+/** Moves a token's deepest pool to `factor` times its price. */
 export async function movePool(token: Token, factor: number): Promise<void> {
-  const pool = readPool(await conn.getAccountInfo(new PublicKey(deepestPool(loadPools(), token.mint)!.pool)))!;
-  assert.equal(pool.dex.poolType, "amm_v4");
+  const address = new PublicKey(deepestPool(loadPools(), token.mint)!.pool);
+  const pool = readPool(await conn.getAccountInfo(address))!;
+  if (pool.dex.poolType === "clmm") await moveClmm(address, pool, pool.mints[0].equals(token.mint) ? factor : 1 / factor);
+  else await moveConstantProduct(pool, token, factor);
+}
+
+/** As trades up or down to the new price would: every tick on the way adds its liquidity to the pool's, or takes it out. */
+async function moveClmm(address: PublicKey, pool: PoolVaults, factor: number): Promise<void> {
+  const account = (await conn.getAccountInfo(address))!;
+  const data = Buffer.from(account.data);
+  const u128 = (at: number) => data.readBigUInt64LE(at) + (data.readBigUInt64LE(at + 8) << 64n);
+  const write = (value: bigint, at: number) => {
+    data.writeBigUInt64LE(value & ((1n << 64n) - 1n), at);
+    data.writeBigUInt64LE(value >> 64n, at + 8);
+  };
+  const sqrtPriceX64 = (u128(CLMM.sqrtPriceX64) * BigInt(Math.round(Math.sqrt(factor) * 1e15))) / 1_000_000_000_000_000n;
+  const from = data.readInt32LE(CLMM.tick);
+  const to = Math.floor((2 * Math.log(Number(sqrtPriceX64) / 2 ** 64)) / Math.log(1.0001));
+  const [low, high] = [Math.min(from, to), Math.max(from, to)];
+
+  const span = data.readUInt16LE(CLMM.tickSpacing) * TICK_ARRAY_SIZE;
+  const arrays: PublicKey[] = [];
+  for (let start = Math.floor(low / span) * span; start <= high; start += span) arrays.push(getPdaTickArrayAddress(pool.dex.program, address, start).publicKey);
+  let crossed = 0n;
+  for (let i = 0; i < arrays.length; i += 100) {
+    for (const array of await conn.getMultipleAccountsInfo(arrays.slice(i, i + 100))) {
+      if (!array) continue;
+      for (const { tick, liquidityNet } of TickArrayLayout.decode(array.data).ticks) if (tick > low && tick <= high) crossed += BigInt(liquidityNet.toString());
+    }
+  }
+  write(u128(CLMM.liquidity) + (to > from ? crossed : -crossed), CLMM.liquidity);
+  write(sqrtPriceX64, CLMM.sqrtPriceX64);
+  data.writeInt32LE(to, CLMM.tick);
+  await setAccount(conn, address, account.lamports, data, account.owner);
+}
+
+/** As traders would: less of one token, more of the other. */
+async function moveConstantProduct(pool: PoolVaults, token: Token, factor: number): Promise<void> {
   for (const [side, vault] of pool.vaults.entries()) {
     const isToken = pool.mints[side].equals(token.mint);
     const account = (await conn.getAccountInfo(vault))!;
@@ -151,7 +189,18 @@ export async function quietly<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export async function fund(owner: PublicKey, token: Token, amount: number): Promise<void> {
+  if (token.tokenProgram?.equals(TOKEN_2022_PROGRAM_ID)) return fundToken2022(owner, token, amount);
   await callForkCheatcode(conn.rpcEndpoint, "surfnet_setTokenAccount", [owner.toBase58(), token.mint.toBase58(), { amount: Math.round(amount * 10 ** token.decimals) }]);
+}
+
+/** The token's own program opens the account, since each of the mint's extensions adds to it. Then its balance is set. */
+async function fundToken2022(owner: PublicKey, { mint, decimals, tokenProgram }: Token, amount: number): Promise<void> {
+  const address = ata(owner, mint, tokenProgram);
+  if (!(await conn.getAccountInfo(address))) await sendV0(conn, admin, [createAssociatedTokenAccountIdempotentInstruction(admin.publicKey, address, owner, mint, tokenProgram)]);
+  const account = (await conn.getAccountInfo(address))!;
+  const data = Buffer.from(account.data);
+  data.writeBigUInt64LE(BigInt(Math.round(amount * 10 ** decimals)), TOKEN_AMOUNT);
+  await setAccount(conn, address, account.lamports, data, account.owner);
 }
 
 export async function newWallet(): Promise<Keypair> {
@@ -160,7 +209,7 @@ export async function newWallet(): Promise<Keypair> {
   return wallet;
 }
 
-export const balance = (owner: PublicKey, token: Token) => tokenBalance(conn, ata(owner, token.mint)).catch(() => 0n);
+export const balance = (owner: PublicKey, token: Token) => tokenBalance(conn, ata(owner, token.mint, token.tokenProgram)).catch(() => 0n);
 export const units = (token: Token, amount: number) => new BN(Math.round(amount * 10 ** token.decimals));
 export const ctxOf = (wallet: Keypair, args: Record<string, string>): Ctx => ({ args: { ...args, "no-refresh": "true" }, conn, wallet, anchorWallet: new anchor.Wallet(wallet), program: programAs(conn, wallet) });
 
